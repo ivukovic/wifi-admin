@@ -1,0 +1,58 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: wifi-admin
+
+# Upstream WiFi platform SOAP service. Override the endpoint per environment, e.g.
+#   PLATFORM_SOAP_ENDPOINT=http://platform-mock:3000/platform   (inside the Docker network)
+platform:
+  soap:
+    endpoint: ${PLATFORM_SOAP_ENDPOINT:http://localhost:8080/platform}
+    connect-timeout: 3s
+    read-timeout: 5s
+
+# Actuator: expose health for readiness/liveness probes; keep the surface minimal.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  pattern:
+    console: '%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{correlationId}] %logger{36} - %msg%n'
+    file: '%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{correlationId}] %logger{36} - %msg%n'
+  level:
+    com.ht.wifiadmin: DEBUG
+    io.modelcontextprotocol: DEBUG
+    org.springaicommunity.mcp: DEBUG
+    org.apache.http: INFO
+    com.leonus.mcp.inf.leonus.rest.client: DEBUG
+    org.hibernate.envers: DEBUG
+    org.springframework.security: DEBUG
+    # P6Spy handles SQL logging
+    org.hibernate.SQL: OFF
+    org.hibernate.type: OFF
+    org.springframework:
+      jdbc:
+        core: DEBUG
+        datasource: DEBUG
+      security:
+        web:
+          util.matcher: ERROR
+          FilterChainProxy: ERROR
+    org.springframework.boot.devtools.restart.ChangeableUrls: ERROR
+    org.springframework.boot.devtools.env.DevToolsPropertyDefaultsPostProcessor: ERROR
+
+---
+# Local development profile: verbose logging of the app and the HTTP client wire.
+spring:
+  config:
+    activate:
+      on-profile: dev

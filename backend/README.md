@@ -1,0 +1,208 @@
+# WiFi Admin API (backend)
+
+Spring Boot REST API that wraps the existing WiFi **platform SOAP** service. It exposes the two
+REST operations from [`../openapi/openapi.yaml`](../openapi/openapi.yaml) and, per request, calls the
+SOAP platform described in [`../wsdl/wifi-platform.wsdl`](../wsdl/wifi-platform.wsdl), mapping the same
+business model JSON ⇄ SOAP in both directions.
+
+- **Stack:** Java 25 (LTS), Spring Boot 4.0, Maven, **Apache CXF** (SOAP client generated from the WSDL).
+- `GET /wifi-parameter/{cpeId}` → SOAP `getCpeID`
+- `PUT /wifi-parameter` → SOAP `updateCpeId` (this changes the **whole WiFi configuration**, despite the name)
+
+## Architecture
+
+```
+web (Controller, DTOs, GlobalExceptionHandler)   REST/JSON, validation, HTTP status mapping
+        │
+service (WifiService, WifiConfigValidator)        business rules (password vs. encryption)
+        │
+mapping (WifiMapper — MapStruct)                  DTO ⇄ SOAP model
+        │
+soap (WifiPlatformSoapClient)                     fault → exception mapping (404/502)
+        │
+platform.generated (CXF wsdl2java: JAX-WS port    the SOAP client + JAXB beans, generated
+     WifiPlatformPortType + JAXB beans)            from wsdl/wifi-platform.wsdl at build time
+        │
+   [ WiFi platform SOAP mock — Mockoon ]
+```
+
+Each layer depends only on the one below it. The SOAP details (envelope, prefixes, SOAPAction,
+faults) never leak above the `soap` package.
+
+The SOAP client is **generated from the contract** by the `cxf-codegen-plugin` (`wsdl2java`) into
+`target/generated-sources/cxf` (package `com.ht.wifiadmin.platform.generated`) — so the client always
+tracks `wsdl/wifi-platform.wsdl` and there is no hand-maintained SOAP plumbing. `WifiPlatformSoapClient`
+is a thin adapter that calls the generated port and translates CXF `SoapFault`s into the application's
+exceptions; `PlatformClientConfig` builds the client (endpoint, timeouts, prefixes) as a Spring bean.
+
+### How the JAXB beans + JAX-WS client are generated
+
+The `platform.generated` package is **not committed** — it is produced from the WSDL on every build by
+the CXF `wsdl2java` tool, wired into Maven's `generate-sources` phase (see `pom.xml`):
+
+```xml
+<plugin>
+  <groupId>org.apache.cxf</groupId>
+  <artifactId>cxf-codegen-plugin</artifactId>
+  <version>${cxf.version}</version>          <!-- 4.2.2 -->
+  <executions>
+    <execution>
+      <id>generate-platform-client</id>
+      <phase>generate-sources</phase>
+      <goals><goal>wsdl2java</goal></goals>
+      <configuration>
+        <sourceRoot>${project.build.directory}/generated-sources/cxf</sourceRoot>
+        <wsdlOptions>
+          <wsdlOption>
+            <wsdl>${project.basedir}/../wsdl/wifi-platform.wsdl</wsdl>
+            <extraargs>
+              <extraarg>-p</extraarg>
+              <extraarg>com.ht.wifiadmin.platform.generated</extraarg>   <!-- target package -->
+            </extraargs>
+          </wsdlOption>
+        </wsdlOptions>
+      </configuration>
+    </execution>
+  </executions>
+</plugin>
+```
+
+- **Input:** the given contract [`../wsdl/wifi-platform.wsdl`](../wsdl/wifi-platform.wsdl) (and its inline XSD).
+- **Output:** `target/generated-sources/cxf/com/ht/wifiadmin/platform/generated/` — the JAXB beans
+  (`WifiConfigurationType`, `GetCpeIdRequest/Response`, `UpdateCpeIdRequest/Response`, enums,
+  `ObjectFactory`) plus the JAX-WS port `WifiPlatformPortType` and `WifiPlatformService`.
+- **When:** automatically during any Maven build — `mvn compile`, `mvn test`, `mvn package`. To generate
+  them on their own (e.g. to inspect the code): `mvn generate-sources`.
+- **Not versioned:** the output lives under `target/` (git-ignored), so it always tracks the WSDL and
+  never drifts. Nothing is hand-edited. In IntelliJ, `target/generated-sources/cxf` is picked up as a
+  generated sources root after a Maven reimport.
+
+> One consequence of `wsdl2java`: `xjc` renames enum constants with digits, so `WPA2_PSK` becomes
+> `WPA_2_PSK` on the generated `EncryptionType`. `WifiMapper` bridges that back to the REST enum via the
+> XSD value — see *Error handling* below and the mapper's javadoc.
+
+### Interop notes (generated client ↔ Mockoon mock)
+
+The mock reads the request via `xml-js` (it matches **literal prefixed paths**, not resolved
+namespaces) and accepts either `soap:`/`tns:` or `soapenv:`/`v1:`. CXF already emits `soap:` for the
+envelope; we pin the platform namespace to `tns` (`JAXBDataBinding.setNamespaceMap`) so the payload
+lands on a branch the mock understands.
+
+Because the mock is a lightweight Node process that returns *slightly* non-standard responses, three
+small allowances are made on the client (see `PlatformClientConfig` + `LenientSoapResponseInterceptor`):
+
+| Mock quirk | Symptom in a strict SOAP stack | Handling |
+|------------|--------------------------------|----------|
+| Resets the socket on CXF's default `java.net.http` conduit | `Connection reset` / `header parser received no bytes` | force the classic URL-connection conduit; send a plain, buffered request (`allowChunking=false`) |
+| A stray newline before `<?xml?>` in the update response | Woodstox: `Illegal processing instruction target "xml"` | `LenientSoapResponseInterceptor` trims leading whitespace |
+| An undeclared `tns:` prefix in `<faultcode>tns:NotFound</faultcode>` | CXF: `Invalid QName in mapping` | the same interceptor declares `xmlns:tns` on the envelope |
+
+A spec-compliant platform would need none of these; they exist purely for mock interop and are isolated
+in one interceptor.
+
+## Error handling
+
+Errors return the `ErrorBody` schema from the OpenAPI spec (`{ message, code }`, `application/json`)
+with meaningful HTTP statuses. `code` is a stable, machine-readable value the client can branch on.
+
+| Situation                                             | HTTP | `code`                  |
+|-------------------------------------------------------|------|-------------------------|
+| Structural validation (missing/oversized field)       | 400  | `VALIDATION_ERROR`      |
+| Business rule (e.g. password vs. encryption)          | 400  | `PASSWORD_REQUIRED`, `PASSWORD_NOT_ALLOWED`, `PASSWORD_LENGTH_INVALID` |
+| Malformed JSON                                        | 400  | `MALFORMED_REQUEST`     |
+| Unknown `cpeId` (platform `NotFound` fault)           | 404  | `CPE_NOT_FOUND`         |
+| Platform unreachable / timeout / unexpected fault     | 502  | `PLATFORM_ERROR`        |
+
+Business rules (`WifiConfigValidator`): encryption defaults to `OPEN` when omitted; `OPEN` must carry
+no password; every other mode requires one; WPA pre-shared keys (`WPA_PSK`, `WPA2_PSK`, `WPA3_SAE`)
+must be 8–63 characters.
+
+## Run
+
+### Option A — everything in Docker (recommended)
+
+From the **repository root** (builds this backend and starts it next to the mock):
+
+```bash
+docker compose up -d --build
+```
+
+- REST API: <http://localhost:8081>
+- Mock (SOAP): <http://localhost:8080/platform>
+- Health: <http://localhost:8081/actuator/health>
+
+### Option B — run the app locally, mock in Docker
+
+```bash
+docker compose up -d platform-mock      # from the repo root
+cd backend
+mvn spring-boot:run                      # talks to http://localhost:8080/platform by default
+```
+
+> Requires **JDK 25** locally (Option A / Docker does not — the image bundles it).
+> No Maven installed? Use the build stage of the Docker image, or add a wrapper with
+> `mvn -N wrapper:wrapper` and then use `./mvnw`.
+
+### Option C — deploy to the cloud (Fly.io)
+
+Two Fly apps (mock + API), both auto-stopping when idle. See
+[`../deploy/fly/README.md`](../deploy/fly/README.md) for step-by-step commands.
+
+## Configuration
+
+`platform.soap.*` (see `src/main/resources/application.yml`):
+
+| Property                   | Env var                   | Default                          |
+|----------------------------|---------------------------|----------------------------------|
+| `platform.soap.endpoint`   | `PLATFORM_SOAP_ENDPOINT`  | `http://localhost:8080/platform` |
+| `platform.soap.connect-timeout` |                      | `3s`                             |
+| `platform.soap.read-timeout`    |                      | `5s`                             |
+
+Profile `dev` raises log verbosity: `mvn spring-boot:run -Dspring-boot.run.profiles=dev`.
+
+## Try it
+
+Seed CPEs are `CPE_001` … `CPE_012` (see the root README).
+
+```bash
+# Fetch
+curl -s http://localhost:8081/wifi-parameter/CPE_001
+
+# Update (secured network)
+curl -s -X PUT http://localhost:8081/wifi-parameter \
+  -H "Content-Type: application/json" \
+  -d '{"cpeId":"CPE_001","wifiBand":"BAND_2_4_GHZ","ssid":"Office-2G","encryptionType":"WPA2_PSK","password":"new-pass-123"}'
+
+# Unknown CPE -> 404
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8081/wifi-parameter/CPE_999
+```
+
+See [`requests.http`](requests.http) for a ready-to-run set (IntelliJ HTTP client / VS Code REST Client).
+
+## Test
+
+```bash
+mvn test
+```
+
+- `WifiConfigValidatorTest` — business rules.
+- `WifiMapperTest` — DTO ⇄ generated SOAP model, incl. the `WPA2_PSK`/`WPA_2_PSK` enum bridge.
+- `WifiControllerTest` — REST contract and HTTP status mapping (`@WebMvcTest`).
+
+The generated SOAP client is exercised end-to-end against the running Mockoon mock (unit tests mock the
+service layer, so they don't touch CXF): start the mock, run the app, and hit the REST endpoints — see
+the *Try it* section and `requests.http`.
+
+## API documentation (Scalar)
+
+A modern, interactive API reference — [Scalar](https://scalar.com) — is served straight from the app
+and renders the project's OpenAPI contract:
+
+- **Reference UI:** <http://localhost:8081/docs>
+- **Raw spec:** <http://localhost:8081/openapi.yaml>
+
+Notes:
+- The served spec (`src/main/resources/static/openapi.yaml`) is a copy of the canonical
+  `../openapi/openapi.yaml` — the **given contract**, which is never modified. Since that contract is
+  fixed, the copy does not drift.
+- Scalar loads from a CDN, so the docs page needs internet access when opened.

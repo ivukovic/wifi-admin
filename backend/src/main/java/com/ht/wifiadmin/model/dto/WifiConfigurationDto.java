@@ -1,0 +1,39 @@
+package com.ht.wifiadmin.model.dto;
+
+import com.ht.wifiadmin.service.WifiConfigValidator;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
+/**
+ * REST representation of a CPE WiFi configuration ({@code WifiConfiguration} in openapi.yaml).
+ *
+ * <p>Structural constraints (required fields, sizes) are enforced here with Bean Validation.
+ * Cross-field business rules (password vs. encryption type) live in
+ * {@link WifiConfigValidator} so they can carry precise error codes.</p>
+ */
+public record WifiConfigurationDto(
+
+        @NotBlank
+        @Size(max = 64)
+        String cpeId,
+
+        @NotNull
+        WifiBand wifiBand,
+
+        @NotBlank
+        @Size(max = 32)
+        String ssid,
+
+        EncryptionType encryptionType,
+
+        @Size(max = 63)
+        String password
+) {
+    /**
+     * Encryption actually applied: OPEN is assumed when the client omits the field (per the OpenAPI contract).
+     */
+    public EncryptionType effectiveEncryptionType() {
+        return encryptionType != null ? encryptionType : EncryptionType.OPEN;
+    }
+}

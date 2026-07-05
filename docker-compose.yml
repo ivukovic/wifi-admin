@@ -13,3 +13,16 @@ services:
       - ./mockoon/platform-mock.json:/data/platform-mock.json:ro
     ports:
       - "8080:3000"
+
+  # Candidate backend: REST API wrapping the SOAP platform.
+  # Reaches the mock over the compose network by service name.
+  wifi-admin:
+    build:
+      context: ./backend
+    container_name: wifi-admin
+    depends_on:
+      - platform-mock
+    environment:
+      PLATFORM_SOAP_ENDPOINT: http://platform-mock:3000/platform
+    ports:
+      - "8081:8081"

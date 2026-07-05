@@ -137,4 +137,57 @@ curl -s -X POST "http://localhost:8080/platform" \
 | [openapi/openapi.yaml](openapi/openapi.yaml) | OpenAPI **3.0.3** za REST API |
 | [wsdl/wifi-platform.wsdl](wsdl/wifi-platform.wsdl) | WSDL platforme (SOAP 1.1, document/literal) |
 | [mockoon/platform-mock.json](mockoon/platform-mock.json) | Mockoon okruženje (generirano skriptom) |
-| [docker-compose.yml](docker-compose.yml) | Mockoon CLI kontejner |
+| [docker-compose.yml](docker-compose.yml) | Mockoon CLI kontejner + backend servis |
+| [backend/](backend/) | **Rješenje kandidata** — REST→SOAP backend (Spring Boot 4, Java 25) |
+| [deploy/fly/](deploy/fly/) | Fly.io konfiguracija za cloud deploy (mock + API) |
+
+---
+
+# Rješenje kandidata
+
+REST→SOAP wrapper implementiran u **Spring Boot 4.0 / Java 25 (LTS)**, u [`backend/`](backend/).
+Izlaže dvije REST metode iz `openapi.yaml` i u pozadini poziva SOAP platformu iz `wsdl`-a.
+
+- Detaljna dokumentacija (arhitektura, error-mapping, poslovna pravila, testovi): [`backend/README.md`](backend/README.md)
+- Primjeri poziva: [`backend/requests.http`](backend/requests.http)
+
+## Slojevi
+
+```
+web (Controller, DTO, GlobalExceptionHandler)   → REST/JSON, validacija, HTTP statusi
+service (WifiService, WifiConfigValidator)       → poslovna pravila (lozinka vs. enkripcija)
+mapping (WifiMapper — MapStruct)                 → DTO ⇄ SOAP model
+soap (WifiPlatformSoapClient)                    → fault → iznimka (404/502)
+platform.generated (CXF wsdl2java)               → JAX-WS klijent + JAXB beanovi iz WSDL-a
+```
+
+Endpointi: `GET /wifi-parameter/{cpeId}` → SOAP `getCpeID`; `PUT /wifi-parameter` → SOAP `updateCpeId`.
+Greške se mapiraju na **400 / 404 / 502** prema OpenAPI kontraktu.
+
+**SOAP klijent je generiran iz WSDL-a** `cxf-codegen-plugin`-om (`wsdl2java`, pri buildu, u
+`target/generated-sources/cxf`), pa uvijek prati kontrakt. `WifiPlatformSoapClient` je tanki adapter nad
+generiranim portom. CXF već emitira `soap:` envelope; platform namespace pinamo na `tns` da mock razumije
+zahtjev. Tri sitne prilagodbe zbog neuredog mocka (reset veze na `java.net.http` conduitu, `\n` prije
+`<?xml?>`, nedeklariran `tns:` u faultu) izolirane su u `PlatformClientConfig` + `LenientSoapResponseInterceptor`
+— detalji u [`backend/README.md`](backend/README.md).
+
+## Kako pokrenuti
+
+**A) Sve u Dockeru (preporučeno za ocjenjivanje)** — iz roota:
+
+```bash
+docker compose up -d --build
+# REST API: http://localhost:8081   |   mock (SOAP): http://localhost:8080/platform
+curl -s http://localhost:8081/wifi-parameter/CPE_001
+```
+
+**B) Razvoj (mock u Dockeru, app lokalno):**
+
+```bash
+docker compose up -d platform-mock
+cd backend && mvn spring-boot:run
+```
+
+**C) Cloud (Fly.io):** vidi [`deploy/fly/README.md`](deploy/fly/README.md).
+
+> Napomena: sadržaj ovog odjeljka je radna verzija i naknadno se dorađuje.
