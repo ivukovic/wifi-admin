@@ -188,10 +188,15 @@ mvn test
 - `WifiConfigValidatorTest` — business rules.
 - `WifiMapperTest` — DTO ⇄ generated SOAP model, incl. the `WPA2_PSK`/`WPA_2_PSK` enum bridge.
 - `WifiControllerTest` — REST contract and HTTP status mapping (`@WebMvcTest`).
+- `WifiPlatformIntegrationTest` — full `@SpringBootTest` that drives the REST endpoints through the real
+  generated CXF client against a **WireMock**-stubbed platform (in-JVM, no Docker). The stubs reproduce the
+  mock's quirks (leading newline before `<?xml?>`, undeclared `tns:` in the fault) so the test also proves
+  `LenientSoapResponseInterceptor` — it fails without it. Covers GET → 200, unknown CPE → 404, PUT → 200.
 
-The generated SOAP client is exercised end-to-end against the running Mockoon mock (unit tests mock the
-service layer, so they don't touch CXF): start the mock, run the app, and hit the REST endpoints — see
-the *Try it* section and `requests.http`.
+## CI
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `mvn clean verify` (JDK 25, Maven cache) on
+every push and PR to `main`. No services required — the platform is stubbed in-JVM by WireMock.
 
 ## API documentation (Scalar)
 

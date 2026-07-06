@@ -36,4 +36,18 @@ public record WifiConfigurationDto(
     public EncryptionType effectiveEncryptionType() {
         return encryptionType != null ? encryptionType : EncryptionType.OPEN;
     }
+
+    /**
+     * Masks {@code password} so it never leaks into logs, stack traces or the request/response logging aspect.
+     * Keeps {@code null} vs {@code ***} so presence/absence is still visible when debugging.
+     */
+    @Override
+    public String toString() {
+        return "WifiConfigurationDto[cpeId=" + cpeId
+                + ", wifiBand=" + wifiBand
+                + ", ssid=" + ssid
+                + ", encryptionType=" + encryptionType
+                + ", password=" + (password == null ? "null" : "***")
+                + "]";
+    }
 }
