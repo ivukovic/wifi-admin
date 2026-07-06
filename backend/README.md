@@ -12,22 +12,33 @@ business model JSON ⇄ SOAP in both directions.
 ## Architecture
 
 ```
-web (Controller, DTOs, GlobalExceptionHandler)   REST/JSON, validation, HTTP status mapping
+controller (WifiController)                       REST/JSON, bean validation, HTTP verbs
         │
-service (WifiService, WifiConfigValidator)        business rules (password vs. encryption)
+service (IWifiService → impl.WifiService,         business rules (password vs. encryption),
+         impl.validator.WifiConfigValidator,      cache-aside read + write-through, nightly sync
+         impl.PlatformSyncService)
         │
-mapping (WifiMapper — MapStruct)                  DTO ⇄ SOAP model
+        ├── persistence (WifiConfigEntity,         Postgres read-cache; password encrypted at rest
+        │   Repository, EncryptedStringConverter)  (mapping.WifiPersistenceMapper: DTO ⇄ entity, MapStruct)
+        │        │
+        │     [ Postgres ]
         │
-soap (WifiPlatformSoapClient)                     fault → exception mapping (404/502)
-        │
-platform.generated (CXF wsdl2java: JAX-WS port    the SOAP client + JAXB beans, generated
-     WifiPlatformPortType + JAXB beans)            from wsdl/wifi-platform.wsdl at build time
-        │
-   [ WiFi platform SOAP mock — Mockoon ]
+        └── soap (WifiPlatformSoapClient)          fault → exception mapping (404/502)
+                 │  (mapping.WifiMapper: DTO ⇄ SOAP model — MapStruct)
+           platform.generated (CXF wsdl2java:      JAX-WS port + JAXB beans, generated
+             WifiPlatformPortType + JAXB beans)    from wsdl/wifi-platform.wsdl at build time
+                 │
+           [ WiFi platform SOAP mock — Mockoon ]
 ```
 
-Each layer depends only on the one below it. The SOAP details (envelope, prefixes, SOAPAction,
-faults) never leak above the `soap` package.
+The `service` layer is the only place that knows both back-ends exist; it decides read-from-cache vs.
+fetch-from-platform. The SOAP details (envelope, prefixes, SOAPAction, faults) never leak above the
+`soap` package, and JPA/entity concerns never leak above `persistence`.
+
+Cross-cutting concerns live in `inf` (infrastructure): `inf.config` (`@ConfigurationProperties` +
+Spring beans for the SOAP client, persistence, cache, sync, crypto), `inf.exception.handler`
+(`GlobalExceptionHandler` → `ErrorBody`), `inf.web.filter` (`MDCLoggingFilter` puts a correlation id
+on every request) and `inf.aop` (`RestEndpointLoggingAspect` logs controller entry/exit).
 
 The SOAP client is **generated from the contract** by the `cxf-codegen-plugin` (`wsdl2java`) into
 `target/generated-sources/cxf` (package `com.ht.wifiadmin.platform.generated`) — so the client always
@@ -117,6 +128,26 @@ Business rules (`WifiConfigValidator`): encryption defaults to `OPEN` when omitt
 no password; every other mode requires one; WPA pre-shared keys (`WPA_PSK`, `WPA2_PSK`, `WPA3_SAE`)
 must be 8–63 characters.
 
+## Persistence, caching & sync
+
+Reads are served from a **Postgres store** rather than the platform, per the bonus task. The platform
+stays the source of truth; the database is a materialised read-cache.
+
+- **Read (`GET`) — cache-aside with TTL.** A row that is fresh (synced within `app.cache.max-age`,
+  default 15 min) is returned straight from the database. A missing or *stale* row is re-fetched from the
+  platform, stored, and returned. So steady-state reads never touch the platform, and staleness is bounded
+  by the TTL even between nightly syncs.
+- **Write (`PUT`) — write-through.** The update goes to the platform first (source of truth); only the
+  confirmed result is written to the store. A platform failure (502) leaves the database untouched.
+- **Nightly sync.** `PlatformSyncService` (`@Scheduled`, `app.sync.cron`, default 02:00) refreshes a
+  configurable set of CPEs (`app.sync.cpe-id-prefix` + `001..count`). Each CPE is refreshed independently —
+  one failure is logged and the run continues. The platform has no "list" operation, hence the configured id set.
+- **Password at rest is encrypted** (AES-GCM, `EncryptedStringConverter`, key from `app.crypto.secret`) —
+  never stored in clear text. `last_synced_at` records freshness.
+
+Schema is owned by **Flyway** (`db/migration/V1__create_wifi_config.sql`); Hibernate runs in `validate`
+mode. H2 is not used — dev/prod run Postgres (docker-compose), tests run a real Postgres via Testcontainers.
+
 ## Run
 
 ### Option A — everything in Docker (recommended)
@@ -127,16 +158,19 @@ From the **repository root** (builds this backend and starts it next to the mock
 docker compose up -d --build
 ```
 
+Compose starts three services — the SOAP mock, **Postgres**, and this API (wired to both via env).
+
 - REST API: <http://localhost:8081>
 - Mock (SOAP): <http://localhost:8080/platform>
+- Postgres: `localhost:5432` (db `wifiadmin`, user/pass `wifi`/`wifi`)
 - Health: <http://localhost:8081/actuator/health>
 
-### Option B — run the app locally, mock in Docker
+### Option B — run the app locally, mock + DB in Docker
 
 ```bash
-docker compose up -d platform-mock      # from the repo root
+docker compose up -d platform-mock postgres   # from the repo root
 cd backend
-mvn spring-boot:run                      # talks to http://localhost:8080/platform by default
+mvn spring-boot:run                            # talks to the mock + Postgres on localhost by default
 ```
 
 > Requires **JDK 25** locally (Option A / Docker does not — the image bundles it).
@@ -150,16 +184,17 @@ Two Fly apps (mock + API), both auto-stopping when idle. See
 
 ## Security
 
-The `/wifi-parameter` endpoints require **HTTP Basic** auth; the Scalar docs, the OpenAPI spec and the
-health probe stay public. Credentials and the public paths are configurable:
+The bundled OpenAPI contract ([`../openapi/openapi.yaml`](../openapi/openapi.yaml)) **declares no security
+scheme**, so the REST API is intentionally left open — an exact 1:1 with the contract (the two
+`/wifi-parameter` endpoints require no authentication). The "security" bonus task is instead addressed at
+the layers the contract doesn't dictate:
 
-| Property                   | Env var        | Default                                    |
-|----------------------------|----------------|--------------------------------------------|
-| `spring.security.user.name`| `API_USER`     | `admin`                                    |
-| `spring.security.user.password` | `API_PASSWORD` | `change-me`                           |
-| `app.security.public-paths`|                | `/docs`, `/docs/**`, `/openapi.yaml`, `/actuator/health` |
+- the WiFi password is **encrypted at rest** (AES-GCM, `EncryptedStringConverter`) — never stored in clear text;
+- the `prod` profile **fails fast** if a required secret (`SPRING_DATASOURCE_PASSWORD`, `WIFI_DB_SECRET`) is absent;
+- the service is **stateless** (no sessions), ready for authentication at the edge (API gateway / reverse proxy).
 
-(CSRF is disabled and sessions are stateless — this is a service-to-service REST API, not a browser app.)
+Adding HTTP Basic (or JWT) is a one-bean change — a `SecurityFilterChain` with `httpBasic()` and the docs /
+health paths permitted — but it is deliberately omitted so the running API matches the given contract exactly.
 
 ## Configuration
 
@@ -170,27 +205,33 @@ health probe stay public. Credentials and the public paths are configurable:
 | `platform.soap.endpoint`   | `PLATFORM_SOAP_ENDPOINT`  | `http://localhost:8080/platform` |
 | `platform.soap.connect-timeout` |                      | `3s`                             |
 | `platform.soap.read-timeout`    |                      | `5s`                             |
+| `spring.datasource.url`    | `SPRING_DATASOURCE_URL`   | `jdbc:postgresql://localhost:5432/wifiadmin` |
+| `spring.datasource.username` | `SPRING_DATASOURCE_USERNAME` | `wifi`                     |
+| `spring.datasource.password` | `SPRING_DATASOURCE_PASSWORD` | `wifi`                     |
+| `app.cache.max-age`        |                           | `15m` (read-cache TTL)           |
+| `app.sync.cron`            | `APP_SYNC_CRON`           | `0 0 2 * * *` (nightly)          |
+| `app.sync.cpe-id-prefix` / `app.sync.count` |          | `CPE_` / `12`                    |
+| `app.crypto.secret`        | `WIFI_DB_SECRET`          | dev-only 32-byte key — **override in prod** |
 
-Profile `dev` raises log verbosity: `mvn spring-boot:run -Dspring-boot.run.profiles=dev`.
+Profiles: `dev` (`-Dspring-boot.run.profiles=dev`) raises log verbosity; `prod`
+(`SPRING_PROFILES_ACTIVE=prod`) drops every insecure default — `SPRING_DATASOURCE_PASSWORD` and
+`WIFI_DB_SECRET` must come from the environment, so the app fails fast on startup if either is missing.
 
 ## Try it
 
-Seed CPEs are `CPE_001` … `CPE_012` (see the root README). The endpoints need Basic auth (`-u`):
+Seed CPEs are `CPE_001` … `CPE_012` (see the root README):
 
 ```bash
 # Fetch
-curl -s -u admin:change-me http://localhost:8081/wifi-parameter/CPE_001
+curl -s http://localhost:8081/wifi-parameter/CPE_001
 
 # Update (secured network)
-curl -s -u admin:change-me -X PUT http://localhost:8081/wifi-parameter \
+curl -s -X PUT http://localhost:8081/wifi-parameter \
   -H "Content-Type: application/json" \
   -d '{"cpeId":"CPE_001","wifiBand":"BAND_2_4_GHZ","ssid":"Office-2G","encryptionType":"WPA2_PSK","password":"new-pass-123"}'
 
 # Unknown CPE -> 404
-curl -s -o /dev/null -w "%{http_code}\n" -u admin:change-me http://localhost:8081/wifi-parameter/CPE_999
-
-# No credentials -> 401
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8081/wifi-parameter/CPE_001
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8081/wifi-parameter/CPE_999
 ```
 
 See [`requests.http`](requests.http) for a ready-to-run set (IntelliJ HTTP client / VS Code REST Client).
@@ -204,16 +245,20 @@ mvn test
 - `WifiConfigValidatorTest` — business rules.
 - `WifiMapperTest` — DTO ⇄ generated SOAP model, incl. the `WPA2_PSK`/`WPA_2_PSK` enum bridge.
 - `WifiControllerTest` — REST contract and HTTP status mapping (`@WebMvcTest`).
-- `WifiPlatformIntegrationTest` — full `@SpringBootTest` that drives the REST endpoints through the real
-  generated CXF client against a **WireMock**-stubbed platform (in-JVM, no Docker). The stubs reproduce the
-  mock's quirks (leading newline before `<?xml?>`, undeclared `tns:` in the fault) so the test also proves
-  `LenientSoapResponseInterceptor` — it fails without it. Covers GET → 200, unknown CPE → 404, PUT → 200,
-  plus security (no credentials → 401, public OpenAPI spec → 200).
+- `PlatformSyncServiceTest` — the nightly sync refreshes every configured CPE and keeps going when one fails.
+- `WifiPlatformIntegrationTest` — full `@SpringBootTest` driving the REST endpoints through the real generated
+  CXF client against a **WireMock**-stubbed platform and a **real Postgres via Testcontainers**. The stubs
+  reproduce the mock's quirks (leading newline before `<?xml?>`, undeclared `tns:` in the fault) so it proves
+  `LenientSoapResponseInterceptor`, and it exercises the cache-aside path (a second read is served from the DB
+  without hitting the platform). Covers GET → 200, unknown CPE → 404, PUT → 200, the served OpenAPI spec,
+  and caching.
+
+> The integration test needs **Docker** running (Testcontainers). The other tests do not.
 
 ## CI
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `mvn clean verify` (JDK 25, Maven cache) on
-every push and PR to `main`. No services required — the platform is stubbed in-JVM by WireMock.
+every push and PR to `main`. GitHub-hosted runners provide the Docker daemon Testcontainers needs.
 
 ## API documentation (Scalar)
 

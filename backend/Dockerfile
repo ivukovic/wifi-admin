@@ -1,12 +1,17 @@
 # --- Build stage -------------------------------------------------------------
+# Build context is the repo root (see docker-compose.yml) so the WSDL contract,
+# which lives outside backend/, is reachable by the cxf-codegen plugin.
 FROM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /build
 
 # Cache dependencies first for faster incremental builds.
-COPY pom.xml .
+COPY backend/pom.xml .
 RUN mvn -q -B dependency:go-offline
 
-COPY src ./src
+# Shared SOAP contract: pom points cxf-codegen at ${project.basedir}/../wsdl,
+# which resolves to /wsdl relative to WORKDIR /build.
+COPY wsdl /wsdl
+COPY backend/src ./src
 RUN mvn -q -B clean package -DskipTests
 
 # --- Runtime stage -----------------------------------------------------------

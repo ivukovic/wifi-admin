@@ -6,7 +6,7 @@ import com.ht.wifiadmin.inf.exception.PlatformException;
 import com.ht.wifiadmin.model.dto.EncryptionType;
 import com.ht.wifiadmin.model.dto.WifiBand;
 import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
-import com.ht.wifiadmin.service.WifiService;
+import com.ht.wifiadmin.service.impl.WifiService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -22,8 +22,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// Controller-slice test: security filters are disabled here (auth is covered end-to-end in
-// WifiPlatformIntegrationTest) so these tests focus on the REST contract and status mapping.
+/**
+ * Controller-slice test ({@code @WebMvcTest}) for {@link WifiController}: exercises the REST contract and
+ * HTTP status mapping with the service layer mocked. Servlet filters are disabled ({@code addFilters = false})
+ * so the tests focus purely on request/response handling and the {@code GlobalExceptionHandler} status codes.
+ */
 @WebMvcTest(WifiController.class)
 @AutoConfigureMockMvc(addFilters = false)
 class WifiControllerTest {

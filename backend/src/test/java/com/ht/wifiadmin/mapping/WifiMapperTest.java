@@ -10,6 +10,11 @@ import org.mapstruct.factory.Mappers;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/**
+ * Unit test for {@link com.ht.wifiadmin.mapping.WifiMapper}: verifies the DTO ⇄ generated SOAP model
+ * mapping in both directions, including the {@code WPA2_PSK}/{@code WPA_2_PSK} enum bridge that works
+ * around {@code xjc}'s digit-splitting of enum constants.
+ */
 class WifiMapperTest {
 
     private final WifiMapper mapper = Mappers.getMapper(WifiMapper.class);

@@ -1,25 +1,38 @@
+# Base configuration shared by all profiles. Activate an environment with
+#   SPRING_PROFILES_ACTIVE=dev|prod   (or -Dspring-boot.run.profiles=dev)
+# Profile-specific overrides live in application-dev.yml / application-prod.yml.
 server:
   port: 8081
 
 spring:
   application:
     name: wifi-admin
-  # HTTP Basic credentials for the REST API (override per environment). Scalar docs + health stay public.
-  security:
-    user:
-      name: ${API_USER:admin}
-      password: ${API_PASSWORD:change-me}
-      roles: API
 
-# Application-specific security policy: paths reachable without authentication.
+  # Postgres store for cached CPE configs. Defaults suit docker-compose; override via env elsewhere.
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/wifiadmin}
+    username: ${SPRING_DATASOURCE_USERNAME:wifi}
+    password: ${SPRING_DATASOURCE_PASSWORD:wifi}
+  jpa:
+    hibernate:
+      ddl-auto: validate   # Flyway owns the schema; Hibernate only validates the mapping against it
+    open-in-view: false
+  flyway:
+    enabled: true
+
+# Application-specific configuration.
 app:
-  security:
-    public-paths:
-      - /docs           # Scalar UI (view-controller forward)
-      - /docs/**        # Scalar static assets
-      - /openapi.yaml   # bundled OpenAPI spec the docs render
-      - /actuator/health
-      - /actuator/health/**
+  # Read-cache freshness: rows older than this are re-fetched from the platform on read.
+  cache:
+    max-age: 15m
+  # Nightly platform sync (cron + which CPE ids: prefix + 001..count).
+  sync:
+    cron: ${APP_SYNC_CRON:0 0 2 * * *}
+    cpe-id-prefix: CPE_
+    count: 12
+  # AES key for encrypting the stored password at rest (32 chars = AES-256). Prod overrides to require env.
+  crypto:
+    secret: ${WIFI_DB_SECRET:0123456789abcdef0123456789abcdef}
 
 # Upstream WiFi platform SOAP service. Override the endpoint per environment, e.g.
 #   PLATFORM_SOAP_ENDPOINT=http://platform-mock:3000/platform   (inside the Docker network)
@@ -40,35 +53,10 @@ management:
       probes:
         enabled: true
 
+# Correlation id (set by MDCLoggingFilter) is prepended to every log line; levels are per-profile.
 logging:
   pattern:
     console: '%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{correlationId}] %logger{36} - %msg%n'
     file: '%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{correlationId}] %logger{36} - %msg%n'
   level:
-    com.ht.wifiadmin: DEBUG
-    io.modelcontextprotocol: DEBUG
-    org.springaicommunity.mcp: DEBUG
-    org.apache.http: INFO
-    com.leonus.mcp.inf.leonus.rest.client: DEBUG
-    org.hibernate.envers: DEBUG
-    org.springframework.security: DEBUG
-    # P6Spy handles SQL logging
-    org.hibernate.SQL: OFF
-    org.hibernate.type: OFF
-    org.springframework:
-      jdbc:
-        core: DEBUG
-        datasource: DEBUG
-      security:
-        web:
-          util.matcher: ERROR
-          FilterChainProxy: ERROR
-    org.springframework.boot.devtools.restart.ChangeableUrls: ERROR
-    org.springframework.boot.devtools.env.DevToolsPropertyDefaultsPostProcessor: ERROR
-
----
-# Local development profile: verbose logging of the app and the HTTP client wire.
-spring:
-  config:
-    activate:
-      on-profile: dev
+    com.ht.wifiadmin: INFO

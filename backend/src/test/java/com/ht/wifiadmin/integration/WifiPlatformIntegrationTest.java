@@ -14,35 +14,43 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.client.RestClient;
-
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import com.ht.wifiadmin.persistence.WifiConfigRepository;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * End-to-end integration test of the REST → generated CXF SOAP client path, with the platform stubbed by
- * WireMock (in-JVM, no Docker). The stubbed responses deliberately reproduce the real Mockoon mock's quirks
- * — a leading newline before {@code <?xml?>} and an undeclared {@code tns:} prefix in the fault — so this
- * test also proves {@code LenientSoapResponseInterceptor} works (it would fail without it).
+ * WireMock (in-JVM) and a real Postgres via Testcontainers. The stubbed responses deliberately reproduce the
+ * real Mockoon mock's quirks — a leading newline before {@code <?xml?>} and an undeclared {@code tns:} prefix
+ * in the fault — so this test also proves {@code LenientSoapResponseInterceptor} works (it would fail without
+ * it), and it exercises the DB cache-aside path end-to-end.
  */
-@SpringBootTest(
-        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"spring.security.user.name=itest", "spring.security.user.password=itest-pass"})
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Testcontainers
 class WifiPlatformIntegrationTest {
 
-    private static final String BASIC_AUTH =
-            "Basic " + Base64.getEncoder().encodeToString("itest:itest-pass".getBytes(StandardCharsets.UTF_8));
+    @Container
+    @ServiceConnection
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
 
     private static final WireMockServer WIRE_MOCK = new WireMockServer(options().dynamicPort());
 
     @Value("${local.server.port}")
     int port;
+
+    @Autowired
+    WifiConfigRepository repository;
 
     @BeforeAll
     static void startWireMock() {
@@ -62,6 +70,7 @@ class WifiPlatformIntegrationTest {
     @BeforeEach
     void resetStubs() {
         WIRE_MOCK.resetAll();
+        repository.deleteAll(); // start each test with an empty cache
 
         // getCpeID (existing CPE) — note the leading '\n' before <?xml?> that a strict parser rejects.
         WIRE_MOCK.stubFor(post(urlEqualTo("/platform"))
@@ -112,31 +121,24 @@ class WifiPlatformIntegrationTest {
     }
 
     @Test
-    void requestWithoutCredentialsIsRejected() {
-        ResponseEntity<String> response = getWithoutAuth("/wifi-parameter/CPE_001");
+    void openApiSpecIsServed() {
+        ResponseEntity<String> response = get("/openapi.yaml");
 
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     @Test
-    void openApiSpecIsPublic() {
-        ResponseEntity<String> response = getWithoutAuth("/openapi.yaml");
+    void secondReadIsServedFromCacheWithoutHittingThePlatform() {
+        get("/wifi-parameter/CPE_001"); // miss → platform → stored
+        get("/wifi-parameter/CPE_001"); // fresh → served from the database
 
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        WIRE_MOCK.verify(1, postRequestedFor(urlEqualTo("/platform"))
+                .withHeader("SOAPAction", containing("getCpeID")));
     }
 
     // --- helpers -------------------------------------------------------------------------------------
 
     private ResponseEntity<String> get(String path) {
-        return RestClient.create().get()
-                .uri("http://localhost:" + port + path)
-                .header("Authorization", BASIC_AUTH)
-                .retrieve()
-                .onStatus(HttpStatusCode::isError, (req, res) -> { /* keep the status, don't throw */ })
-                .toEntity(String.class);
-    }
-
-    private ResponseEntity<String> getWithoutAuth(String path) {
         return RestClient.create().get()
                 .uri("http://localhost:" + port + path)
                 .retrieve()
@@ -147,7 +149,6 @@ class WifiPlatformIntegrationTest {
     private ResponseEntity<String> put(String path, String json) {
         return RestClient.create().put()
                 .uri("http://localhost:" + port + path)
-                .header("Authorization", BASIC_AUTH)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(json)
                 .retrieve()

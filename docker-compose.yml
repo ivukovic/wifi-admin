@@ -14,15 +14,45 @@ services:
     ports:
       - "8080:3000"
 
+  # Postgres store for the cached CPE configurations.
+  postgres:
+    image: postgres:17-alpine
+    container_name: wifi-admin-db
+    environment:
+      POSTGRES_DB: wifiadmin
+      POSTGRES_USER: wifi
+      POSTGRES_PASSWORD: wifi
+    volumes:
+      - wifi-admin-db-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wifi -d wifiadmin"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   # Candidate backend: REST API wrapping the SOAP platform.
-  # Reaches the mock over the compose network by service name.
+  # Reaches the mock and the database over the compose network by service name.
   wifi-admin:
     build:
-      context: ./backend
+      # Repo root as context so the build stage can reach the shared wsdl/ contract
+      # (pom reads ${project.basedir}/../wsdl), which lives outside backend/.
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: wifi-admin
     depends_on:
-      - platform-mock
+      platform-mock:
+        condition: service_started
+      postgres:
+        condition: service_healthy
     environment:
       PLATFORM_SOAP_ENDPOINT: http://platform-mock:3000/platform
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/wifiadmin
+      SPRING_DATASOURCE_USERNAME: wifi
+      SPRING_DATASOURCE_PASSWORD: wifi
     ports:
       - "8081:8081"
+
+volumes:
+  wifi-admin-db-data:

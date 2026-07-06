@@ -25,7 +25,12 @@ public class WifiPlatformSoapClient {
     private final WifiPlatformPortType port;
 
     /**
-     * Calls {@code getCpeID}.
+     * Invokes the platform's {@code getCpeID} operation.
+     *
+     * @param cpeId identifier of the CPE to fetch
+     * @return the platform's WiFi configuration for the CPE
+     * @throws CpeNotFoundException if the platform returns a {@code NotFound} fault for {@code cpeId}
+     * @throws PlatformException    on any other SOAP fault or a transport failure (timeout, connection reset)
      */
     public WifiConfigurationType getCpe(String cpeId) {
         GetCpeIdRequest request = new GetCpeIdRequest();
@@ -38,7 +43,12 @@ public class WifiPlatformSoapClient {
     }
 
     /**
-     * Calls {@code updateCpeId} (replaces the whole WiFi configuration, despite the name).
+     * Invokes the platform's {@code updateCpeId} operation (replaces the whole WiFi configuration, despite the name).
+     *
+     * @param configuration the configuration to apply; its {@code cpeId} selects the target CPE
+     * @return the configuration as confirmed/echoed by the platform
+     * @throws CpeNotFoundException if the platform returns a {@code NotFound} fault for the CPE
+     * @throws PlatformException    on any other SOAP fault or a transport failure (timeout, connection reset)
      */
     public WifiConfigurationType updateCpe(WifiConfigurationType configuration) {
         UpdateCpeIdRequest request = new UpdateCpeIdRequest();

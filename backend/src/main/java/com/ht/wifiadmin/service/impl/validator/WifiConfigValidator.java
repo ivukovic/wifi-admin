@@ -1,4 +1,4 @@
-package com.ht.wifiadmin.service;
+package com.ht.wifiadmin.service.impl.validator;
 
 import com.ht.wifiadmin.inf.exception.InvalidWifiConfigException;
 import com.ht.wifiadmin.model.dto.EncryptionType;
@@ -16,6 +16,15 @@ public class WifiConfigValidator {
     private static final int PSK_MIN_LENGTH = 8;
     private static final int PSK_MAX_LENGTH = 63;
 
+    /**
+     * Validates the cross-field business rules for a WiFi configuration. Encryption defaults to {@code OPEN}
+     * when omitted; an {@code OPEN} network must carry no password, every other mode requires one, and WPA
+     * pre-shared keys must be {@value #PSK_MIN_LENGTH}–{@value #PSK_MAX_LENGTH} characters.
+     *
+     * @param config the configuration to validate
+     * @throws InvalidWifiConfigException if a rule is violated, carrying a stable {@code code} the client can
+     *         branch on ({@code PASSWORD_NOT_ALLOWED}, {@code PASSWORD_REQUIRED} or {@code PASSWORD_LENGTH_INVALID})
+     */
     public void validate(WifiConfigurationDto config) {
         EncryptionType encryption = config.effectiveEncryptionType();
         boolean hasPassword = StringUtils.hasText(config.password());

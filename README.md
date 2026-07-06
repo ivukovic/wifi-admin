@@ -154,11 +154,12 @@ Izlaže dvije REST metode iz `openapi.yaml` i u pozadini poziva SOAP platformu i
 ## Slojevi
 
 ```
-web (Controller, DTO, GlobalExceptionHandler)   → REST/JSON, validacija, HTTP statusi
-service (WifiService, WifiConfigValidator)       → poslovna pravila (lozinka vs. enkripcija)
-mapping (WifiMapper — MapStruct)                 → DTO ⇄ SOAP model
-soap (WifiPlatformSoapClient)                    → fault → iznimka (404/502)
-platform.generated (CXF wsdl2java)               → JAX-WS klijent + JAXB beanovi iz WSDL-a
+controller (WifiController)                      → REST/JSON, validacija, HTTP statusi
+service (IWifiService / impl.WifiService,        → poslovna pravila (lozinka vs. enkripcija),
+         validator, PlatformSyncService)            cache-aside + write-through, noćni sync
+  ├── persistence (Postgres read-cache)          → lozinka šifrirana at rest (AES-GCM)
+  └── soap (WifiPlatformSoapClient)              → fault → iznimka (404/502)
+        platform.generated (CXF wsdl2java)       → JAX-WS klijent + JAXB beanovi iz WSDL-a
 ```
 
 Endpointi: `GET /wifi-parameter/{cpeId}` → SOAP `getCpeID`; `PUT /wifi-parameter` → SOAP `updateCpeId`.
@@ -171,23 +172,64 @@ zahtjev. Tri sitne prilagodbe zbog neuredog mocka (reset veze na `java.net.http`
 `<?xml?>`, nedeklariran `tns:` u faultu) izolirane su u `PlatformClientConfig` + `LenientSoapResponseInterceptor`
 — detalji u [`backend/README.md`](backend/README.md).
 
+## Implementirano (uključujući dodatne zadatke)
+
+- **REST↔SOAP wrapper** — dva endpointa, validacija poslovnih pravila (lozinka vs. tip šifriranja), mapiranje grešaka na **400 / 404 / 502**.
+- **Baza + cache** (dodatni zadatak): Postgres kao materijalizirani read-cache — `GET` se poslužuje iz baze (cache-aside + TTL), `PUT` je write-through prema platformi (izvor istine). Lozinka je **šifrirana at rest** (AES-GCM).
+- **Noćni scheduler** (dodatni zadatak): `@Scheduled` sinkronizacija konfigurabilnog seta CPE-ova (vrijeme i broj preko configa); jedan neuspjeh se logira, sync nastavlja.
+- **Logiranje i profili** (dodatni zadatak): correlation-id u logovima (MDC + AOP), `dev`/`prod` konfiguracija preko env varijabli (prod fail-fast bez tajni).
+- **Testovi:** unit + `@WebMvcTest` + integracijski `@SpringBootTest` (WireMock stub platforme + **Postgres preko Testcontainersa**) — pokriva cache-hit, 404, i leniency interceptor.
+- **CI:** GitHub Actions `mvn clean verify` (JDK 25) na svaki push/PR na `main`.
+
+### Sigurnost (svjesna odluka)
+
+Priloženi OpenAPI ugovor ([openapi/openapi.yaml](openapi/openapi.yaml)) **ne definira nijednu security
+shemu**, pa je REST API namjerno ostavljen otvorenim — 1:1 s kontraktom (endpointi ne traže autentikaciju).
+Traženu „sigurnost" iz dodatnih zadataka pokrivam na slojevima koje ugovor ne propisuje:
+
+- lozinka je **šifrirana at rest** (AES-GCM) — nikad se ne sprema u čistom tekstu;
+- `prod` profil **fail-fast** odbija start bez obaveznih tajni (`SPRING_DATASOURCE_PASSWORD`, `WIFI_DB_SECRET`);
+- servis je **stateless** — spreman za autentikaciju na rubu (API gateway / reverse proxy).
+
+HTTP Basic (ili JWT) dodaje se trivijalno — jedan `SecurityFilterChain` bean — ali je izostavljen da
+ponašanje ostane vjerno priloženom ugovoru. Detalji: [`backend/README.md`](backend/README.md#security).
+
+### Preostalo (opcionalno)
+
+- **React frontend** koji poziva REST API (dodatni zadatak) — nije implementiran.
+- **Fly.io deploy** — konfiguracija postoji u [`deploy/fly/`](deploy/fly/), ali nije aktivno deployano.
+- **HTTP autentikacija** — svjesno izostavljena (vidi *Sigurnost* gore).
+
 ## Kako pokrenuti
 
-**A) Sve u Dockeru (preporučeno za ocjenjivanje)** — iz roota:
+**A) Sve u Dockeru (preporučeno za ocjenjivanje)** — iz roota (build backenda + mock + Postgres):
 
 ```bash
 docker compose up -d --build
-# REST API: http://localhost:8081   |   mock (SOAP): http://localhost:8080/platform
+# REST API: http://localhost:8081  |  mock (SOAP): http://localhost:8080/platform  |  Postgres: localhost:5432
 curl -s http://localhost:8081/wifi-parameter/CPE_001
 ```
 
-**B) Razvoj (mock u Dockeru, app lokalno):**
+Interaktivna dokumentacija (Scalar) je na `/docs`, OpenAPI spec na `/openapi.yaml`, health na `/actuator/health`.
+
+**B) Razvoj (mock + baza u Dockeru, app lokalno):**
 
 ```bash
-docker compose up -d platform-mock
+docker compose up -d platform-mock postgres
 cd backend && mvn spring-boot:run
 ```
 
 **C) Cloud (Fly.io):** vidi [`deploy/fly/README.md`](deploy/fly/README.md).
 
-> Napomena: sadržaj ovog odjeljka je radna verzija i naknadno se dorađuje.
+### Varijable okoline
+
+Zadane vrijednosti (A/B iznad) rade bez ikakve konfiguracije. U `prod` profilu
+(`SPRING_PROFILES_ACTIVE=prod`) dvije tajne **nemaju default**, pa se app **ruši na startu** ako nedostaju:
+
+| Varijabla (obavezna u prod) | Značenje |
+|-----------------------------|----------|
+| `SPRING_DATASOURCE_PASSWORD` | lozinka Postgres baze |
+| `WIFI_DB_SECRET` | 32-bajtni AES ključ za šifriranje WiFi lozinke u bazi |
+
+Ostale imaju default (override po okolini): `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`,
+`PLATFORM_SOAP_ENDPOINT`, `APP_SYNC_CRON`. Puna tablica: [`backend/README.md`](backend/README.md#configuration).

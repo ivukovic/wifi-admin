@@ -1,6 +1,6 @@
 package com.ht.wifiadmin.model.dto;
 
-import com.ht.wifiadmin.service.WifiConfigValidator;
+import com.ht.wifiadmin.service.impl.validator.WifiConfigValidator;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;

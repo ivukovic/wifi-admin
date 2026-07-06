@@ -4,10 +4,16 @@ import com.ht.wifiadmin.inf.exception.InvalidWifiConfigException;
 import com.ht.wifiadmin.model.dto.EncryptionType;
 import com.ht.wifiadmin.model.dto.WifiBand;
 import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
+import com.ht.wifiadmin.service.impl.validator.WifiConfigValidator;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.*;
 
+/**
+ * Unit test for {@link com.ht.wifiadmin.service.impl.validator.WifiConfigValidator}: covers the business
+ * rules — {@code OPEN} carries no password, every other encryption mode requires one, WPA pre-shared keys
+ * are 8–63 characters, and encryption defaults to {@code OPEN} when omitted.
+ */
 class WifiConfigValidatorTest {
 
     private final WifiConfigValidator validator = new WifiConfigValidator();
