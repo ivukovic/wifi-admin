@@ -148,6 +148,19 @@ mvn spring-boot:run                      # talks to http://localhost:8080/platfo
 Two Fly apps (mock + API), both auto-stopping when idle. See
 [`../deploy/fly/README.md`](../deploy/fly/README.md) for step-by-step commands.
 
+## Security
+
+The `/wifi-parameter` endpoints require **HTTP Basic** auth; the Scalar docs, the OpenAPI spec and the
+health probe stay public. Credentials and the public paths are configurable:
+
+| Property                   | Env var        | Default                                    |
+|----------------------------|----------------|--------------------------------------------|
+| `spring.security.user.name`| `API_USER`     | `admin`                                    |
+| `spring.security.user.password` | `API_PASSWORD` | `change-me`                           |
+| `app.security.public-paths`|                | `/docs`, `/docs/**`, `/openapi.yaml`, `/actuator/health` |
+
+(CSRF is disabled and sessions are stateless — this is a service-to-service REST API, not a browser app.)
+
 ## Configuration
 
 `platform.soap.*` (see `src/main/resources/application.yml`):
@@ -162,19 +175,22 @@ Profile `dev` raises log verbosity: `mvn spring-boot:run -Dspring-boot.run.profi
 
 ## Try it
 
-Seed CPEs are `CPE_001` … `CPE_012` (see the root README).
+Seed CPEs are `CPE_001` … `CPE_012` (see the root README). The endpoints need Basic auth (`-u`):
 
 ```bash
 # Fetch
-curl -s http://localhost:8081/wifi-parameter/CPE_001
+curl -s -u admin:change-me http://localhost:8081/wifi-parameter/CPE_001
 
 # Update (secured network)
-curl -s -X PUT http://localhost:8081/wifi-parameter \
+curl -s -u admin:change-me -X PUT http://localhost:8081/wifi-parameter \
   -H "Content-Type: application/json" \
   -d '{"cpeId":"CPE_001","wifiBand":"BAND_2_4_GHZ","ssid":"Office-2G","encryptionType":"WPA2_PSK","password":"new-pass-123"}'
 
 # Unknown CPE -> 404
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8081/wifi-parameter/CPE_999
+curl -s -o /dev/null -w "%{http_code}\n" -u admin:change-me http://localhost:8081/wifi-parameter/CPE_999
+
+# No credentials -> 401
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8081/wifi-parameter/CPE_001
 ```
 
 See [`requests.http`](requests.http) for a ready-to-run set (IntelliJ HTTP client / VS Code REST Client).
@@ -191,7 +207,8 @@ mvn test
 - `WifiPlatformIntegrationTest` — full `@SpringBootTest` that drives the REST endpoints through the real
   generated CXF client against a **WireMock**-stubbed platform (in-JVM, no Docker). The stubs reproduce the
   mock's quirks (leading newline before `<?xml?>`, undeclared `tns:` in the fault) so the test also proves
-  `LenientSoapResponseInterceptor` — it fails without it. Covers GET → 200, unknown CPE → 404, PUT → 200.
+  `LenientSoapResponseInterceptor` — it fails without it. Covers GET → 200, unknown CPE → 404, PUT → 200,
+  plus security (no credentials → 401, public OpenAPI spec → 200).
 
 ## CI
 

@@ -15,6 +15,9 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.client.RestClient;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -28,8 +31,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * — a leading newline before {@code <?xml?>} and an undeclared {@code tns:} prefix in the fault — so this
  * test also proves {@code LenientSoapResponseInterceptor} works (it would fail without it).
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"spring.security.user.name=itest", "spring.security.user.password=itest-pass"})
 class WifiPlatformIntegrationTest {
+
+    private static final String BASIC_AUTH =
+            "Basic " + Base64.getEncoder().encodeToString("itest:itest-pass".getBytes(StandardCharsets.UTF_8));
 
     private static final WireMockServer WIRE_MOCK = new WireMockServer(options().dynamicPort());
 
@@ -103,9 +111,32 @@ class WifiPlatformIntegrationTest {
                 .contains("\"wifiBand\":\"BAND_5_GHZ\"");
     }
 
+    @Test
+    void requestWithoutCredentialsIsRejected() {
+        ResponseEntity<String> response = getWithoutAuth("/wifi-parameter/CPE_001");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void openApiSpecIsPublic() {
+        ResponseEntity<String> response = getWithoutAuth("/openapi.yaml");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
     // --- helpers -------------------------------------------------------------------------------------
 
     private ResponseEntity<String> get(String path) {
+        return RestClient.create().get()
+                .uri("http://localhost:" + port + path)
+                .header("Authorization", BASIC_AUTH)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, (req, res) -> { /* keep the status, don't throw */ })
+                .toEntity(String.class);
+    }
+
+    private ResponseEntity<String> getWithoutAuth(String path) {
         return RestClient.create().get()
                 .uri("http://localhost:" + port + path)
                 .retrieve()
@@ -116,6 +147,7 @@ class WifiPlatformIntegrationTest {
     private ResponseEntity<String> put(String path, String json) {
         return RestClient.create().put()
                 .uri("http://localhost:" + port + path)
+                .header("Authorization", BASIC_AUTH)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(json)
                 .retrieve()

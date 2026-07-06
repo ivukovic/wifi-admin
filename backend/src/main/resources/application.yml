@@ -4,6 +4,22 @@ server:
 spring:
   application:
     name: wifi-admin
+  # HTTP Basic credentials for the REST API (override per environment). Scalar docs + health stay public.
+  security:
+    user:
+      name: ${API_USER:admin}
+      password: ${API_PASSWORD:change-me}
+      roles: API
+
+# Application-specific security policy: paths reachable without authentication.
+app:
+  security:
+    public-paths:
+      - /docs           # Scalar UI (view-controller forward)
+      - /docs/**        # Scalar static assets
+      - /openapi.yaml   # bundled OpenAPI spec the docs render
+      - /actuator/health
+      - /actuator/health/**
 
 # Upstream WiFi platform SOAP service. Override the endpoint per environment, e.g.
 #   PLATFORM_SOAP_ENDPOINT=http://platform-mock:3000/platform   (inside the Docker network)
