@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Optional;
 
 /**
  * Application service for WiFi parameters, and the single thing the REST layer depends on.
@@ -46,13 +47,19 @@ public class WifiService implements IWifiService {
     @Override
     @Transactional
     public WifiConfigurationDto getWifiParameter(String cpeId) {
-        return repository.findById(cpeId)
-                .filter(this::isFresh)
-                .map(entity -> {
-                    log.debug("Serving cpeId={} from store (last synced {})", cpeId, entity.getLastSyncedAt());
-                    return persistenceMapper.toDto(entity);
-                })
-                .orElseGet(() -> refreshFromPlatform(cpeId));
+        log.info("GET wifi-parameter: cpeId={} — checking read-cache", cpeId);
+        Optional<WifiConfigEntity> cached = repository.findById(cpeId);
+
+        if (cached.isPresent() && isFresh(cached.get())) {
+            WifiConfigEntity entity = cached.get();
+            WifiConfigurationDto dto = persistenceMapper.toDto(entity);
+            log.info("Cache HIT: cpeId={} served from store (lastSynced={}) -> {}", cpeId, entity.getLastSyncedAt(), dto);
+            return dto;
+        }
+
+        log.info("Cache {}: cpeId={} — falling back to platform",
+                cached.isPresent() ? "STALE" : "MISS", cpeId);
+        return refreshFromPlatform(cpeId);
     }
 
     /**
@@ -64,10 +71,17 @@ public class WifiService implements IWifiService {
     @Override
     @Transactional
     public WifiConfigurationDto updateWifiParameter(WifiConfigurationDto request) {
+        log.info("PUT wifi-parameter: cpeId={} — validating request {}", request.cpeId(), request);
         validator.validate(request);
-        log.debug("Updating WiFi parameters for cpeId={}", request.cpeId());
+        log.debug("Validation passed for cpeId={} — sending update to platform (SOAP updateCpeId)", request.cpeId());
+
         WifiConfigurationType applied = platformClient.updateCpe(mapper.toPlatform(request));
-        return store(mapper.toDto(applied));
+        WifiConfigurationDto confirmed = mapper.toDto(applied);
+        log.info("Platform confirmed update for cpeId={} -> {} — writing through to store", request.cpeId(), confirmed);
+
+        WifiConfigurationDto stored = store(confirmed);
+        log.info("PUT complete: cpeId={} persisted", stored.cpeId());
+        return stored;
     }
 
     /**
@@ -79,9 +93,11 @@ public class WifiService implements IWifiService {
     @Override
     @Transactional
     public WifiConfigurationDto refreshFromPlatform(String cpeId) {
-        log.debug("Fetching WiFi parameters for cpeId={} from the platform", cpeId);
+        log.info("Fetching cpeId={} from platform (SOAP getCpeID)", cpeId);
         WifiConfigurationType platform = platformClient.getCpe(cpeId);
-        return store(mapper.toDto(platform));
+        WifiConfigurationDto dto = mapper.toDto(platform);
+        log.info("Platform returned cpeId={} -> {}", cpeId, dto);
+        return store(dto);
     }
 
     private WifiConfigurationDto store(WifiConfigurationDto dto) {
@@ -89,7 +105,9 @@ public class WifiService implements IWifiService {
         Instant now = Instant.now();
         entity.setLastSyncedAt(now);
         entity.setUpdatedAt(now);
-        return persistenceMapper.toDto(repository.save(entity));
+        WifiConfigEntity saved = repository.save(entity);
+        log.debug("Stored cpeId={} in read-cache (lastSynced={})", saved.getCpeId(), now);
+        return persistenceMapper.toDto(saved);
     }
 
     private boolean isFresh(WifiConfigEntity entity) {

@@ -1,6 +1,7 @@
 package com.ht.wifiadmin.service.impl;
 
 import com.ht.wifiadmin.inf.config.SyncProperties;
+import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
 import com.ht.wifiadmin.service.IWifiService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,20 +32,24 @@ public class PlatformSyncService {
     @Scheduled(cron = "${app.sync.cron}")
     public void syncFromPlatform() {
         List<String> cpeIds = cpeIds();
-        log.info("Platform sync starting for {} CPE(s)", cpeIds.size());
+        int total = cpeIds.size();
+        log.info("Platform sync starting for {} CPE(s): {}", total, cpeIds);
 
         int synced = 0;
         int skipped = 0;
-        for (String cpeId : cpeIds) {
+        for (int i = 0; i < total; i++) {
+            String cpeId = cpeIds.get(i);
+            log.info("Platform sync [{}/{}]: refreshing cpeId={}", i + 1, total, cpeId);
             try {
-                wifiService.refreshFromPlatform(cpeId);
+                WifiConfigurationDto dto = wifiService.refreshFromPlatform(cpeId);
                 synced++;
+                log.info("Platform sync [{}/{}]: cpeId={} OK -> {}", i + 1, total, cpeId, dto);
             } catch (RuntimeException e) {
                 skipped++;
-                log.warn("Sync skipped cpeId={}: {}", cpeId, e.getMessage());
+                log.warn("Platform sync [{}/{}]: cpeId={} SKIPPED — {}", i + 1, total, cpeId, e.getMessage());
             }
         }
-        log.info("Platform sync complete: synced={}, skipped={}", synced, skipped);
+        log.info("Platform sync complete: total={}, synced={}, skipped={}", total, synced, skipped);
     }
 
     private List<String> cpeIds() {
