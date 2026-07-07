@@ -38,7 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
-class WifiPlatformIntegrationTest {
+class WifiPlatformIT {
 
     @Container
     @ServiceConnection

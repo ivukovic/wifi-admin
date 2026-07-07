@@ -36,9 +36,10 @@ fetch-from-platform. The SOAP details (envelope, prefixes, SOAPAction, faults) n
 `soap` package, and JPA/entity concerns never leak above `persistence`.
 
 Cross-cutting concerns live in `inf` (infrastructure): `inf.config` (`@ConfigurationProperties` +
-Spring beans for the SOAP client, persistence, cache, sync, crypto), `inf.exception.handler`
+Spring beans for the SOAP client, persistence, cache, sync, crypto, metrics), `inf.exception.handler`
 (`GlobalExceptionHandler` → `ErrorBody`), `inf.web.filter` (`MDCLoggingFilter` puts a correlation id
-on every request) and `inf.aop` (`RestEndpointLoggingAspect` logs controller entry/exit).
+on every request) and `inf.aop` — `RestEndpointLoggingAspect` (controller entry/exit) and
+`MethodTracingAspect` (SOAP-call timing + service-layer trace). See *Resilience & observability* below.
 
 The SOAP client is **generated from the contract** by the `cxf-codegen-plugin` (`wsdl2java`) into
 `target/generated-sources/cxf` (package `com.ht.wifiadmin.platform.generated`) — so the client always
@@ -148,6 +149,28 @@ stays the source of truth; the database is a materialised read-cache.
 Schema is owned by **Flyway** (`db/migration/V1__create_wifi_config.sql`); Hibernate runs in `validate`
 mode. H2 is not used — dev/prod run Postgres (docker-compose), tests run a real Postgres via Testcontainers.
 
+## Resilience & observability
+
+The platform is a flaky external SOAP service, so calls to it are made resilient and observable — all with
+zero extra libraries (Spring Boot 4 / Framework 7 natives + Micrometer, which ships with Actuator).
+
+- **Retry (native `@Retryable`).** `WifiPlatformSoapClient.getCpe/updateCpe` are annotated with Spring's
+  native `@Retryable` (`org.springframework.resilience`, enabled by `@EnableResilientMethods`): a transient
+  `PlatformException` (timeout, connection reset — the mock resets sockets) is retried up to 2 times with
+  exponential backoff (200ms → 400ms, capped at 1s). A `CpeNotFoundException` (definitive 404) is **not**
+  retried. No `spring-retry`/Resilience4j dependency.
+- **SOAP timing (AOP).** `MethodTracingAspect` logs each SOAP call and its duration at INFO
+  (`SOAP getCpe completed in 148ms`) — so platform latency, and every retry attempt, is visible separately
+  from total request time.
+- **Metrics (Micrometer).** The same SOAP calls are timed as `platform.soap.calls` (tags: `operation`,
+  `exception`) via `@Timed` + Micrometer's `TimedAspect`, exposed at
+  `/actuator/metrics/platform.soap.calls`. HTTP endpoints are covered by Boot's built-in
+  `http.server.requests`. Ready for Prometheus/Grafana.
+- **Correlation id + tracing.** `MDCLoggingFilter` stamps a correlation id on every request (in the log
+  pattern and the `X-Correlation-Id` response header); `MethodTracingAspect` adds a DEBUG trace of the
+  `service.impl` layer (args, result, duration) in the `dev` profile.
+- **Health.** `/actuator/health` (liveness/readiness probes enabled) stays public for orchestrators.
+
 ## Run
 
 ### Option A — everything in Docker (recommended)
@@ -238,27 +261,41 @@ See [`requests.http`](requests.http) for a ready-to-run set (IntelliJ HTTP clien
 
 ## Test
 
+Unit tests and the integration test are split by phase (Surefire vs. Failsafe):
+
 ```bash
-mvn test
+mvn test      # fast unit tests only (no Docker)
+mvn verify    # unit + the *IT integration test + coverage + javadoc gate (needs Docker)
 ```
 
+**Unit tests** (Surefire, `mvn test`):
 - `WifiConfigValidatorTest` — business rules.
 - `WifiMapperTest` — DTO ⇄ generated SOAP model, incl. the `WPA2_PSK`/`WPA_2_PSK` enum bridge.
 - `WifiControllerTest` — REST contract and HTTP status mapping (`@WebMvcTest`).
 - `PlatformSyncServiceTest` — the nightly sync refreshes every configured CPE and keeps going when one fails.
-- `WifiPlatformIntegrationTest` — full `@SpringBootTest` driving the REST endpoints through the real generated
-  CXF client against a **WireMock**-stubbed platform and a **real Postgres via Testcontainers**. The stubs
-  reproduce the mock's quirks (leading newline before `<?xml?>`, undeclared `tns:` in the fault) so it proves
+
+**Integration test** (Failsafe, `mvn verify`):
+- `WifiPlatformIT` — full `@SpringBootTest` driving the REST endpoints through the real generated CXF client
+  against a **WireMock**-stubbed platform and a **real Postgres via Testcontainers**. The stubs reproduce the
+  mock's quirks (leading newline before `<?xml?>`, undeclared `tns:` in the fault) so it proves
   `LenientSoapResponseInterceptor`, and it exercises the cache-aside path (a second read is served from the DB
   without hitting the platform). Covers GET → 200, unknown CPE → 404, PUT → 200, the served OpenAPI spec,
   and caching.
 
-> The integration test needs **Docker** running (Testcontainers). The other tests do not.
+> `*IT` needs **Docker** running (Testcontainers); it is named `*IT` so only Failsafe/`mvn verify` runs it,
+> keeping `mvn test` fast and Docker-free.
+
+**Coverage** — JaCoCo runs during `mvn verify` (report at `target/site/jacoco/index.html`) and enforces a
+floor: **≥ 80% line / ≥ 55% branch** (bundle-level; the generated SOAP client is excluded). The build fails
+if coverage drops below it.
 
 ## CI
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `mvn clean verify` (JDK 25, Maven cache) on
-every push and PR to `main`. GitHub-hosted runners provide the Docker daemon Testcontainers needs.
+every push and PR to `main`. That single command runs every gate: unit tests (Surefire), the integration
+test (Failsafe), the JaCoCo coverage check, and the **Javadoc doclint** gate (`failOnWarnings` — broken
+`{@link}`s or malformed tags fail the build). GitHub-hosted runners provide the Docker daemon Testcontainers
+needs.
 
 ## API documentation (Scalar)
 

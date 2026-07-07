@@ -6,16 +6,22 @@ import com.ht.wifiadmin.platform.generated.GetCpeIdRequest;
 import com.ht.wifiadmin.platform.generated.UpdateCpeIdRequest;
 import com.ht.wifiadmin.platform.generated.WifiConfigurationType;
 import com.ht.wifiadmin.platform.generated.WifiPlatformPortType;
+import io.micrometer.core.annotation.Timed;
 import jakarta.xml.ws.WebServiceException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.cxf.binding.soap.SoapFault;
+import org.springframework.resilience.annotation.Retryable;
 import org.springframework.stereotype.Component;
 
 /**
  * Adapter over the generated WiFi platform JAX-WS client. Invokes {@code getCpeID} / {@code updateCpeId}
  * and translates SOAP faults and transport failures into the application's exception vocabulary
  * ({@link CpeNotFoundException}, {@link PlatformException}).
+ *
+ * <p>Calls are wrapped with Spring's native {@code @Retryable} (Boot 4): a transient {@link PlatformException}
+ * is retried with exponential backoff, while a {@link CpeNotFoundException} (a definitive 404) is not retried.
+ * Latency is recorded as the {@code platform.soap.calls} Micrometer timer.
  */
 @Slf4j
 @Component
@@ -32,6 +38,8 @@ public class WifiPlatformSoapClient {
      * @throws CpeNotFoundException if the platform returns a {@code NotFound} fault for {@code cpeId}
      * @throws PlatformException    on any other SOAP fault or a transport failure (timeout, connection reset)
      */
+    @Retryable(includes = PlatformException.class, maxRetries = 2, delayString = "200ms", multiplier = 2.0, maxDelayString = "1s")
+    @Timed(value = "platform.soap.calls", extraTags = {"operation", "getCpeID"}, description = "WiFi platform SOAP call latency")
     public WifiConfigurationType getCpe(String cpeId) {
         GetCpeIdRequest request = new GetCpeIdRequest();
         request.setCpeId(cpeId);
@@ -50,6 +58,8 @@ public class WifiPlatformSoapClient {
      * @throws CpeNotFoundException if the platform returns a {@code NotFound} fault for the CPE
      * @throws PlatformException    on any other SOAP fault or a transport failure (timeout, connection reset)
      */
+    @Retryable(includes = PlatformException.class, maxRetries = 2, delayString = "200ms", multiplier = 2.0, maxDelayString = "1s")
+    @Timed(value = "platform.soap.calls", extraTags = {"operation", "updateCpeId"}, description = "WiFi platform SOAP call latency")
     public WifiConfigurationType updateCpe(WifiConfigurationType configuration) {
         UpdateCpeIdRequest request = new UpdateCpeIdRequest();
         request.setConfiguration(configuration);
