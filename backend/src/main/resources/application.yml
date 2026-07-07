@@ -30,9 +30,13 @@ app:
     cron: ${APP_SYNC_CRON:0 0 2 * * *}
     cpe-id-prefix: CPE_
     count: 12
-  # AES key for encrypting the stored password at rest (32 chars = AES-256). Prod overrides to require env.
+  # At-rest encryption of the stored password. The AES-256 key is HKDF-derived from `secret` (not used raw);
+  # `key-version` tags new ciphertexts for rotation; `min-secret-length` is the fail-fast floor. Prod overrides
+  # `secret` to require the env var.
   crypto:
     secret: ${WIFI_DB_SECRET:0123456789abcdef0123456789abcdef}
+    key-version: v1
+    min-secret-length: 32
 
 # Upstream WiFi platform SOAP service. Override the endpoint per environment, e.g.
 #   PLATFORM_SOAP_ENDPOINT=http://platform-mock:3000/platform   (inside the Docker network)
@@ -41,6 +45,13 @@ platform:
     endpoint: ${PLATFORM_SOAP_ENDPOINT:http://localhost:8080/platform}
     connect-timeout: 3s
     read-timeout: 5s
+  # Retry for transient SOAP failures (native @Retryable, read via ${platform.retry.*}). Only
+  # PlatformException is retried; 404 is not.
+  retry:
+    max-retries: 2          # attempts = 1 + max-retries
+    delay: 200ms            # initial backoff
+    multiplier: 2.0         # exponential factor (200ms -> 400ms -> ...)
+    max-delay: 1s           # backoff cap
 
 # Actuator: expose health for readiness/liveness probes; keep the surface minimal.
 management:

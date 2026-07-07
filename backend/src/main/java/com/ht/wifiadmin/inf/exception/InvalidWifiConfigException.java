@@ -11,6 +11,10 @@ public class InvalidWifiConfigException extends RuntimeException {
 
     private final String code;
 
+    /**
+     * @param code    stable machine-readable error code (e.g. {@code PASSWORD_REQUIRED})
+     * @param message human-readable explanation returned to the client
+     */
     public InvalidWifiConfigException(String code, String message) {
         super(message);
         this.code = code;

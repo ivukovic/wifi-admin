@@ -6,10 +6,17 @@ package com.ht.wifiadmin.inf.exception;
  */
 public class PlatformException extends RuntimeException {
 
+    /**
+     * @param message human-readable description of the platform failure
+     */
     public PlatformException(String message) {
         super(message);
     }
 
+    /**
+     * @param message human-readable description of the platform failure
+     * @param cause   the underlying transport or SOAP error
+     */
     public PlatformException(String message, Throwable cause) {
         super(message, cause);
     }

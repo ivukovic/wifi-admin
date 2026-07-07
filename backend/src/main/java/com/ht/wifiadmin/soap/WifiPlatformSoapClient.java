@@ -19,9 +19,11 @@ import org.springframework.stereotype.Component;
  * and translates SOAP faults and transport failures into the application's exception vocabulary
  * ({@link CpeNotFoundException}, {@link PlatformException}).
  *
- * <p>Calls are wrapped with Spring's native {@code @Retryable} (Boot 4): a transient {@link PlatformException}
- * is retried with exponential backoff, while a {@link CpeNotFoundException} (a definitive 404) is not retried.
- * Latency is recorded as the {@code platform.soap.calls} Micrometer timer.
+ * <p>Calls are wrapped with Spring's native {@code @Retryable} (Boot 4, {@code org.springframework.resilience},
+ * enabled by {@code @EnableResilientMethods}): a transient {@link PlatformException} is retried with
+ * exponential backoff, while a {@link CpeNotFoundException} (a definitive 404) is not retried. The retry
+ * policy is configured via {@code platform.retry.*} (see {@code application.yml}). Latency is recorded as the
+ * {@code platform.soap.calls} Micrometer timer.
  */
 @Slf4j
 @Component
@@ -38,7 +40,11 @@ public class WifiPlatformSoapClient {
      * @throws CpeNotFoundException if the platform returns a {@code NotFound} fault for {@code cpeId}
      * @throws PlatformException    on any other SOAP fault or a transport failure (timeout, connection reset)
      */
-    @Retryable(includes = PlatformException.class, maxRetries = 2, delayString = "200ms", multiplier = 2.0, maxDelayString = "1s")
+    @Retryable(includes = PlatformException.class,
+            maxRetriesString = "${platform.retry.max-retries:2}",
+            delayString = "${platform.retry.delay:200ms}",
+            multiplierString = "${platform.retry.multiplier:2.0}",
+            maxDelayString = "${platform.retry.max-delay:1s}")
     @Timed(value = "platform.soap.calls", extraTags = {"operation", "getCpeID"}, description = "WiFi platform SOAP call latency")
     public WifiConfigurationType getCpe(String cpeId) {
         GetCpeIdRequest request = new GetCpeIdRequest();
@@ -58,7 +64,11 @@ public class WifiPlatformSoapClient {
      * @throws CpeNotFoundException if the platform returns a {@code NotFound} fault for the CPE
      * @throws PlatformException    on any other SOAP fault or a transport failure (timeout, connection reset)
      */
-    @Retryable(includes = PlatformException.class, maxRetries = 2, delayString = "200ms", multiplier = 2.0, maxDelayString = "1s")
+    @Retryable(includes = PlatformException.class,
+            maxRetriesString = "${platform.retry.max-retries:2}",
+            delayString = "${platform.retry.delay:200ms}",
+            multiplierString = "${platform.retry.multiplier:2.0}",
+            maxDelayString = "${platform.retry.max-delay:1s}")
     @Timed(value = "platform.soap.calls", extraTags = {"operation", "updateCpeId"}, description = "WiFi platform SOAP call latency")
     public WifiConfigurationType updateCpe(WifiConfigurationType configuration) {
         UpdateCpeIdRequest request = new UpdateCpeIdRequest();

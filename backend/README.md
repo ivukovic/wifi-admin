@@ -143,8 +143,9 @@ stays the source of truth; the database is a materialised read-cache.
 - **Nightly sync.** `PlatformSyncService` (`@Scheduled`, `app.sync.cron`, default 02:00) refreshes a
   configurable set of CPEs (`app.sync.cpe-id-prefix` + `001..count`). Each CPE is refreshed independently —
   one failure is logged and the run continues. The platform has no "list" operation, hence the configured id set.
-- **Password at rest is encrypted** (AES-GCM, `EncryptedStringConverter`, key from `app.crypto.secret`) —
-  never stored in clear text. `last_synced_at` records freshness.
+- **Password at rest is encrypted** (`EncryptedStringConverter`) — never stored in clear text; a database
+  dump alone is useless without the key. See *Security* below for the scheme (AES-256-GCM, HKDF-derived key,
+  versioned for rotation). `last_synced_at` records freshness.
 
 Schema is owned by **Flyway** (`db/migration/V1__create_wifi_config.sql`); Hibernate runs in `validate`
 mode. H2 is not used — dev/prod run Postgres (docker-compose), tests run a real Postgres via Testcontainers.
@@ -154,11 +155,12 @@ mode. H2 is not used — dev/prod run Postgres (docker-compose), tests run a rea
 The platform is a flaky external SOAP service, so calls to it are made resilient and observable — all with
 zero extra libraries (Spring Boot 4 / Framework 7 natives + Micrometer, which ships with Actuator).
 
-- **Retry (native `@Retryable`).** `WifiPlatformSoapClient.getCpe/updateCpe` are annotated with Spring's
-  native `@Retryable` (`org.springframework.resilience`, enabled by `@EnableResilientMethods`): a transient
+- **Retry (native `@Retryable`).** `WifiPlatformSoapClient.getCpe/updateCpe` use Spring's native `@Retryable`
+  (`org.springframework.resilience`, enabled by `@EnableResilientMethods` — no external library): a transient
   `PlatformException` (timeout, connection reset — the mock resets sockets) is retried up to 2 times with
   exponential backoff (200ms → 400ms, capped at 1s). A `CpeNotFoundException` (definitive 404) is **not**
-  retried. No `spring-retry`/Resilience4j dependency.
+  retried (only `PlatformException` is `includes`d). The policy is tunable via `platform.retry.*` in
+  `application.yml`.
 - **SOAP timing (AOP).** `MethodTracingAspect` logs each SOAP call and its duration at INFO
   (`SOAP getCpe completed in 148ms`) — so platform latency, and every retry attempt, is visible separately
   from total request time.
@@ -212,12 +214,31 @@ scheme**, so the REST API is intentionally left open — an exact 1:1 with the c
 `/wifi-parameter` endpoints require no authentication). The "security" bonus task is instead addressed at
 the layers the contract doesn't dictate:
 
-- the WiFi password is **encrypted at rest** (AES-GCM, `EncryptedStringConverter`) — never stored in clear text;
+- the WiFi password is **encrypted at rest** by `EncryptedStringConverter` — never in clear text, so a DB
+  dump / backup / DBA snoop is useless without the key;
 - the `prod` profile **fails fast** if a required secret (`SPRING_DATASOURCE_PASSWORD`, `WIFI_DB_SECRET`) is absent;
 - the service is **stateless** (no sessions), ready for authentication at the edge (API gateway / reverse proxy).
 
 Adding HTTP Basic (or JWT) is a one-bean change — a `SecurityFilterChain` with `httpBasic()` and the docs /
 health paths permitted — but it is deliberately omitted so the running API matches the given contract exactly.
+
+### Password encryption at rest
+
+The stored password must be recoverable (the API returns it), so it is reversibly encrypted rather than
+hashed. `EncryptedStringConverter` (a JPA `AttributeConverter`) applies:
+
+- **AES-256-GCM** with a fresh random 12-byte IV per value and a 128-bit authentication tag (confidentiality
+  + tamper detection). Stored form: `v1:base64(iv || ciphertext+tag)`.
+- **HKDF-SHA256 key derivation** — the AES key is *derived* from `app.crypto.secret`, not the raw bytes, so
+  any-length secret works and the key is bound to this purpose. The secret is validated at startup (≥ 32
+  chars, else the app refuses to start).
+- **Versioned for rotation** — the `v1:` prefix lets the key/scheme be rotated later (`v2:`) without
+  ambiguity.
+
+Everything rests on the secret. In **production**, supply it from a **KMS / secrets manager** (ideally
+envelope encryption with a KMS-managed data key) rather than a plain env var, and never reuse the dev
+default. This protects against database theft; it does not protect against an attacker who already holds
+the key.
 
 ## Configuration
 
@@ -228,13 +249,16 @@ health paths permitted — but it is deliberately omitted so the running API mat
 | `platform.soap.endpoint`   | `PLATFORM_SOAP_ENDPOINT`  | `http://localhost:8080/platform` |
 | `platform.soap.connect-timeout` |                      | `3s`                             |
 | `platform.soap.read-timeout`    |                      | `5s`                             |
+| `platform.retry.max-retries` / `.delay` / `.multiplier` / `.max-delay` | | `2` / `200ms` / `2.0` / `1s` |
 | `spring.datasource.url`    | `SPRING_DATASOURCE_URL`   | `jdbc:postgresql://localhost:5432/wifiadmin` |
 | `spring.datasource.username` | `SPRING_DATASOURCE_USERNAME` | `wifi`                     |
 | `spring.datasource.password` | `SPRING_DATASOURCE_PASSWORD` | `wifi`                     |
 | `app.cache.max-age`        |                           | `15m` (read-cache TTL)           |
 | `app.sync.cron`            | `APP_SYNC_CRON`           | `0 0 2 * * *` (nightly)          |
 | `app.sync.cpe-id-prefix` / `app.sync.count` |          | `CPE_` / `12`                    |
-| `app.crypto.secret`        | `WIFI_DB_SECRET`          | dev-only 32-byte key — **override in prod** |
+| `app.crypto.secret`        | `WIFI_DB_SECRET`          | secret for the at-rest key (HKDF-derived, ≥ 32 chars); dev-only default — **override in prod** |
+| `app.crypto.key-version`   |                           | `v1` (tag on new ciphertexts, for rotation) |
+| `app.crypto.min-secret-length` |                       | `32` (startup fail-fast floor)   |
 
 Profiles: `dev` (`-Dspring-boot.run.profiles=dev`) raises log verbosity; `prod`
 (`SPRING_PROFILES_ACTIVE=prod`) drops every insecure default — `SPRING_DATASOURCE_PASSWORD` and

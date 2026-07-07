@@ -5,6 +5,9 @@ package com.ht.wifiadmin.inf.exception;
  */
 public class CpeNotFoundException extends RuntimeException {
 
+    /**
+     * @param cpeId the CPE id that was not found (embedded in the exception message)
+     */
     public CpeNotFoundException(String cpeId) {
         super("CPE '" + cpeId + "' not found on the platform");
     }

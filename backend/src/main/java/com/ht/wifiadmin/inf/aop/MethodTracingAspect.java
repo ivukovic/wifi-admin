@@ -13,8 +13,8 @@ import java.util.Arrays;
  * Cross-cutting method tracing for the WiFi platform integration, in two pointcuts:
  * <ul>
  *   <li>{@link #timeSoapCall} — INFO timing of every {@code WifiPlatformSoapClient} call, so platform latency
- *       (and each native {@code @Retryable} attempt) is visible independently of the total request time
- *       measured by {@link RestEndpointLoggingAspect}.</li>
+ *       (and each {@code @Retryable} attempt) is visible independently of the total request time measured by
+ *       {@link RestEndpointLoggingAspect}.</li>
  *   <li>{@link #traceServiceCall} — DEBUG trace of the {@code service.impl} layer (args, result, duration);
  *       a no-op unless DEBUG is enabled (the {@code dev} profile).</li>
  * </ul>

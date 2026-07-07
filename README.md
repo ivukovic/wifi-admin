@@ -178,7 +178,7 @@ zahtjev. Tri sitne prilagodbe zbog neuredog mocka (reset veze na `java.net.http`
 - **Baza + cache** (dodatni zadatak): Postgres kao materijalizirani read-cache — `GET` se poslužuje iz baze (cache-aside + TTL), `PUT` je write-through prema platformi (izvor istine). Lozinka je **šifrirana at rest** (AES-GCM).
 - **Noćni scheduler** (dodatni zadatak): `@Scheduled` sinkronizacija konfigurabilnog seta CPE-ova (vrijeme i broj preko configa); jedan neuspjeh se logira, sync nastavlja.
 - **Logiranje i profili** (dodatni zadatak): correlation-id u logovima (MDC + AOP), `dev`/`prod` konfiguracija preko env varijabli (prod fail-fast bez tajni).
-- **Resilience & observability:** native `@Retryable` (Spring Boot 4, bez lib-a) retryja transient SOAP greške s exponential backoffom (404 se ne retryja); AOP aspekt mjeri trajanje SOAP poziva; Micrometer metrika `platform.soap.calls` na `/actuator/metrics`.
+- **Resilience & observability:** native `@Retryable` (Spring Boot 4, bez lib-a; policy preko `platform.retry.*`) retryja transient SOAP greške s exponential backoffom (404 se ne retryja); AOP aspekt mjeri trajanje SOAP poziva; Micrometer metrika `platform.soap.calls` na `/actuator/metrics`.
 - **Testovi:** unit (Surefire, `mvn test`) + integracijski `*IT` (Failsafe, `mvn verify`: WireMock stub platforme + **Postgres preko Testcontainersa**) — pokriva cache-hit, 404, i leniency interceptor. **JaCoCo** prag (≥ 80% linije / 55% grane) i **javadoc doclint** gate padaju build ako se prekrše.
 - **CI:** GitHub Actions `mvn clean verify` (JDK 25) na svaki push/PR na `main` — jednom komandom prolaze svi gateovi (unit, IT, coverage, doclint).
 
