@@ -198,6 +198,16 @@ From the **repository root** (builds this backend and starts it next to the mock
 docker compose up -d --build
 ```
 
+For everyday startup, when the images are already current, this is enough:
+
+```bash
+docker compose up -d
+```
+
+Use `--build` after code or resource changes (for example `src/main/resources/static/openapi.yaml`, which
+Scalar serves from the backend image). Without rebuilding, an already-created container can still serve the
+old bundled OpenAPI file.
+
 Compose starts the whole stack — the SOAP mock, **Postgres**, this API, and the **React UI** (the UI is a
 separate project under [`../frontend/`](../frontend/); this README covers the backend only).
 
@@ -415,7 +425,8 @@ and renders the project's OpenAPI contract:
 - **Raw spec:** <http://localhost:8081/openapi.yaml>
 
 Notes:
-- The served spec (`src/main/resources/static/openapi.yaml`) is a copy of the canonical
-  `../openapi/openapi.yaml` — the **given contract**, which is never modified. Since that contract is
-  fixed, the copy does not drift.
+- The canonical `../openapi/openapi.yaml` remains the **given legacy contract** and is not modified.
+  The served spec (`src/main/resources/static/openapi.yaml`) keeps those legacy operations and adds the
+  documented `/auth/login` + JWT-protected `/2.0` operations, split into separate Scalar tag groups
+  (`Legacy WiFi (open)`, `Authentication`, `WiFi 2.0 (JWT)`).
 - Scalar loads from a CDN, so the docs page needs internet access when opened.

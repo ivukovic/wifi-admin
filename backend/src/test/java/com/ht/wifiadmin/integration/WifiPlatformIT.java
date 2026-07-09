@@ -125,6 +125,19 @@ class WifiPlatformIT {
         ResponseEntity<String> response = get("/openapi.yaml");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody())
+                .contains("/wifi-parameter/{cpeId}")
+                .contains("/wifi-parameter:")
+                .contains("/auth/login:")
+                .contains("/2.0/wifi-parameter:")
+                .contains("/2.0/wifi-parameter/{cpeId}:")
+                .contains("Legacy WiFi (open)")
+                .contains("WiFi 2.0 (JWT)")
+                .contains("bearerAuth:")
+                .contains("security:")
+                .contains("operationId: listWifiParametersV2")
+                .contains("operationId: getWifiParameterV2")
+                .contains("operationId: putWifiParameterV2");
     }
 
     @Test

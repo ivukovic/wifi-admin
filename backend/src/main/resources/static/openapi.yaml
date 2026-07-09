@@ -2,31 +2,32 @@ openapi: 3.0.3
 info:
   title: WiFi Admin API
   description: >
-    REST API koji omogućuje dohvat i promjenu tipa enkripcije, naziva i šifre WiFi mreže.
+    REST API for reading and updating WiFi parameters.
 
-
-    Legacy endpointi (`/wifi-parameter…`) su otvoreni — 1:1 s izvornim OpenAPI ugovorom, bez autentikacije.
-    Verzionirani `/2.0` endpointi i `/auth/login` su dodatak: traže JWT (`Authorization: Bearer`) i RBAC
-    (ADMIN = puni pristup, VIEWER = samo čitanje).
+    The legacy endpoints are open and match the original contract. The
+    versioned 2.0 endpoints are documented separately because they require a
+    JWT bearer token from /auth/login and enforce RBAC: ADMIN can read and
+    update, while VIEWER can only read.
   version: 1.0.0
 
 servers:
   - url: http://localhost:8081
-    description: Primjer — URL servisa
+    description: Local backend
 
 tags:
-  - name: WiFi
-    description: Legacy WiFi parametri CPE uređaja (otvoreno, bez autentikacije)
-  - name: WiFi 2.0
-    description: Verzionirani, JWT-zaštićeni WiFi endpointi (ADMIN / VIEWER)
-  - name: Auth
-    description: Autentikacija — izdavanje JWT tokena
+  - name: Legacy WiFi (open)
+    description: Original unversioned endpoints. No authentication.
+  - name: Authentication
+    description: Login endpoint used to obtain a JWT bearer token.
+  - name: WiFi 2.0 (JWT)
+    description: Versioned endpoints protected by JWT and RBAC.
 
 paths:
   /wifi-parameter/{cpeId}:
     get:
-      tags: [ WiFi ]
-      summary: Dohvati WiFi parametre za CPE
+      tags: [Legacy WiFi (open)]
+      summary: Get WiFi parameters for a CPE
+      description: Open legacy endpoint. No JWT is required.
       operationId: getWifiParameter
       parameters:
         - name: cpeId
@@ -34,10 +35,10 @@ paths:
           required: true
           schema:
             type: string
-          description: Identifikator CPE uređaja (mora postojati na platformi).
+          description: CPE identifier that must exist on the platform.
       responses:
         '200':
-          description: WiFi konfiguracija
+          description: WiFi configuration
           content:
             application/json:
               schema:
@@ -51,8 +52,9 @@ paths:
 
   /wifi-parameter:
     put:
-      tags: [ WiFi ]
-      summary: Ažuriraj WiFi parametre CPE-a
+      tags: [Legacy WiFi (open)]
+      summary: Update WiFi parameters for a CPE
+      description: Open legacy endpoint. No JWT is required.
       operationId: putWifiParameter
       requestBody:
         required: true
@@ -62,7 +64,7 @@ paths:
               $ref: '#/components/schemas/WifiConfiguration'
       responses:
         '200':
-          description: Potvrđena konfiguracija (isti model kao zahtjev)
+          description: Confirmed configuration
           content:
             application/json:
               schema:
@@ -70,18 +72,17 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
-          description: CPE s danim cpeId ne postoji na platformi
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorBody'
+          $ref: '#/components/responses/NotFound'
         '502':
           $ref: '#/components/responses/BadGateway'
 
   /auth/login:
     post:
-      tags: [ Auth ]
-      summary: Prijava — razmjena username/password za JWT
+      tags: [Authentication]
+      summary: Log in and get a JWT
+      description: >
+        Open endpoint. Send the returned token as Authorization: Bearer
+        <token> when calling the WiFi 2.0 endpoints.
       operationId: login
       requestBody:
         required: true
@@ -91,7 +92,7 @@ paths:
               $ref: '#/components/schemas/LoginRequest'
       responses:
         '200':
-          description: Uspješna prijava — JWT token i rola
+          description: JWT token and role
           content:
             application/json:
               schema:
@@ -99,19 +100,18 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
-          description: Neispravni podaci za prijavu (generička poruka, ne otkriva postoji li korisnik).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorBody'
+          $ref: '#/components/responses/InvalidCredentials'
 
   /2.0/wifi-parameter:
     get:
-      tags: [ WiFi 2.0 ]
-      summary: Lista WiFi konfiguracija — paginirano, sažetak bez lozinke (ADMIN ili VIEWER)
+      tags: [WiFi 2.0 (JWT)]
+      summary: List WiFi configurations
+      description: >
+        JWT required. ADMIN and VIEWER can call this endpoint. Returns
+        paginated summaries from the local store; passwords are not included.
       operationId: listWifiParametersV2
       security:
-        - bearerAuth: [ ]
+        - bearerAuth: []
       parameters:
         - name: page
           in: query
@@ -119,24 +119,26 @@ paths:
           schema:
             type: integer
             default: 0
-          description: Broj stranice (0-based).
+            minimum: 0
+          description: Zero-based page number.
         - name: size
           in: query
           required: false
           schema:
             type: integer
             default: 20
-          description: Veličina stranice.
+            minimum: 1
+          description: Page size.
         - name: sort
           in: query
           required: false
           schema:
             type: string
             default: cpeId
-          description: Polje za sortiranje (npr. `cpeId`).
+          description: Sort expression, for example cpeId or cpeId,desc.
       responses:
         '200':
-          description: Stranica sažetaka konfiguracija
+          description: Page of WiFi configuration summaries
           content:
             application/json:
               schema:
@@ -145,12 +147,14 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+
     put:
-      tags: [ WiFi 2.0 ]
-      summary: Ažuriraj WiFi parametre CPE-a (samo ADMIN)
+      tags: [WiFi 2.0 (JWT)]
+      summary: Update WiFi parameters
+      description: JWT required. ADMIN only; VIEWER receives 403.
       operationId: putWifiParameterV2
       security:
-        - bearerAuth: [ ]
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -159,7 +163,7 @@ paths:
               $ref: '#/components/schemas/WifiConfiguration'
       responses:
         '200':
-          description: Potvrđena konfiguracija (uključuje lozinku)
+          description: Confirmed configuration
           content:
             application/json:
               schema:
@@ -177,25 +181,28 @@ paths:
 
   /2.0/wifi-parameter/{cpeId}:
     get:
-      tags: [ WiFi 2.0 ]
-      summary: Dohvati WiFi konfiguraciju za CPE (ADMIN ili VIEWER)
+      tags: [WiFi 2.0 (JWT)]
+      summary: Get WiFi parameters for a CPE
+      description: JWT required. ADMIN and VIEWER can call this endpoint.
       operationId: getWifiParameterV2
       security:
-        - bearerAuth: [ ]
+        - bearerAuth: []
       parameters:
         - name: cpeId
           in: path
           required: true
           schema:
             type: string
-          description: Identifikator CPE uređaja.
+          description: CPE identifier.
       responses:
         '200':
-          description: WiFi konfiguracija (uključuje lozinku)
+          description: WiFi configuration
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/WifiConfiguration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -211,7 +218,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: "JWT dobiven iz /auth/login, poslan kao Authorization: Bearer <token>."
+      description: JWT returned by /auth/login.
 
   schemas:
     WifiBand:
@@ -219,7 +226,7 @@ components:
       enum:
         - BAND_2_4_GHZ
         - BAND_5_GHZ
-      description: WiFi frekvencijski pojas.
+      description: WiFi frequency band.
 
     EncryptionType:
       type: string
@@ -230,14 +237,14 @@ components:
         - WPA2_PSK
         - WPA3_SAE
         - WPA2_ENTERPRISE
-      description: Način šifriranja bežične mreže.
+      description: Wireless encryption mode.
 
     Role:
       type: string
       enum:
         - ADMIN
         - VIEWER
-      description: Aplikacijska rola (ADMIN = GET+PUT, VIEWER = GET).
+      description: ADMIN can read and update; VIEWER can read only.
 
     WifiConfiguration:
       type: object
@@ -248,28 +255,23 @@ components:
       properties:
         cpeId:
           type: string
-          description: Identifikator CPE uređaja.
+          description: CPE identifier.
         wifiBand:
           $ref: '#/components/schemas/WifiBand'
         ssid:
           type: string
-          description: Naziv bežične mreže (SSID).
+          description: Wireless network name.
         encryptionType:
           $ref: '#/components/schemas/EncryptionType'
-          description: >
-            Opcionalno. Ako je izostavljeno, podrazumijeva se OPEN.
+          description: Optional. Defaults to OPEN when omitted.
         password:
           type: string
           nullable: true
-          description: >
-            Opcionalno; očekivano kada šifriranje zahtijeva lozinku (npr. WPA2_PSK).
-            Za OPEN obično nije potrebno.
+          description: Required for WPA pre-shared-key modes; not allowed for OPEN.
 
     WifiConfigurationSummary:
       type: object
-      description: >
-        Sažetak reda za listu (`GET /2.0/wifi-parameter`) — namjerno **bez lozinke**, s vremenom zadnje
-        sinkronizacije.
+      description: Summary returned by GET /2.0/wifi-parameter. Password is intentionally omitted.
       properties:
         cpeId:
           type: string
@@ -283,32 +285,38 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: Vrijeme zadnje sinkronizacije s platforme (ISO-8601).
+          description: Last sync time from the platform.
 
     PageWifiConfigurationSummary:
       type: object
-      description: Spring Data `Page` sažetaka (server-side paginacija).
+      description: Spring Data Page of WiFi configuration summaries.
       properties:
         content:
           type: array
           items:
             $ref: '#/components/schemas/WifiConfigurationSummary'
+        pageable:
+          type: object
+          additionalProperties: true
         totalElements:
           type: integer
           format: int64
-          description: Ukupan broj CPE-ova u bazi.
         totalPages:
           type: integer
         number:
           type: integer
-          description: Trenutni broj stranice (0-based).
         size:
           type: integer
         numberOfElements:
           type: integer
+        sort:
+          type: object
+          additionalProperties: true
         first:
           type: boolean
         last:
+          type: boolean
+        empty:
           type: boolean
 
     LoginRequest:
@@ -321,13 +329,17 @@ components:
           type: string
         password:
           type: string
+          format: password
 
     LoginResponse:
       type: object
+      required:
+        - token
+        - role
       properties:
         token:
           type: string
-          description: JWT bearer token (HS256).
+          description: JWT bearer token.
         role:
           $ref: '#/components/schemas/Role'
 
@@ -341,24 +353,30 @@ components:
 
   responses:
     BadRequest:
-      description: Nevažeći ulaz (npr. nedostaje lozinka uz WPA2_PSK).
+      description: Invalid input or malformed request.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorBody'
     NotFound:
-      description: Nepoznat cpeId na platformi.
+      description: Unknown cpeId on the platform.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorBody'
     BadGateway:
-      description: Greška pri komunikaciji s vanjskom SOAP platformom (timeout, fault, itd.).
+      description: Error while calling the external SOAP platform.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+    InvalidCredentials:
+      description: Invalid username or password.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorBody'
     Unauthorized:
-      description: Nedostaje ili je nevažeći/istekli JWT token (prazno tijelo).
+      description: Missing, invalid, or expired JWT token.
     Forbidden:
-      description: Valjan token, ali rola nema pravo za ovu operaciju (npr. VIEWER na PUT) — prazno tijelo.
+      description: Valid token, but the role is not allowed to perform this operation.
