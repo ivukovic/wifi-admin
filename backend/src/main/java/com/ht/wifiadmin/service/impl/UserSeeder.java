@@ -1,8 +1,8 @@
-package com.ht.wifiadmin.security;
+package com.ht.wifiadmin.service.impl;
 
 import com.ht.wifiadmin.model.dto.Role;
-import com.ht.wifiadmin.persistence.UserEntity;
-import com.ht.wifiadmin.persistence.UserRepository;
+import com.ht.wifiadmin.model.jpa.UserEntity;
+import com.ht.wifiadmin.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;

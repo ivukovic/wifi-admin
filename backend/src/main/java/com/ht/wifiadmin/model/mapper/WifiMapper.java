@@ -1,4 +1,4 @@
-package com.ht.wifiadmin.mapping;
+package com.ht.wifiadmin.model.mapper;
 
 import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
 import com.ht.wifiadmin.platform.generated.EncryptionType;

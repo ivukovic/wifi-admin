@@ -6,7 +6,7 @@ import com.ht.wifiadmin.inf.exception.PlatformException;
 import com.ht.wifiadmin.model.dto.EncryptionType;
 import com.ht.wifiadmin.model.dto.WifiBand;
 import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
-import com.ht.wifiadmin.security.JwtService;
+import com.ht.wifiadmin.service.impl.JwtService;
 import com.ht.wifiadmin.service.impl.WifiService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

@@ -1,4 +1,4 @@
-package com.ht.wifiadmin.persistence;
+package com.ht.wifiadmin.model.jpa;
 
 import com.ht.wifiadmin.model.dto.Role;
 import jakarta.persistence.Column;

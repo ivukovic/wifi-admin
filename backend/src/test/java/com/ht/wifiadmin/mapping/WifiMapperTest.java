@@ -2,6 +2,7 @@ package com.ht.wifiadmin.mapping;
 
 import com.ht.wifiadmin.model.dto.WifiBand;
 import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
+import com.ht.wifiadmin.model.mapper.WifiMapper;
 import com.ht.wifiadmin.platform.generated.EncryptionType;
 import com.ht.wifiadmin.platform.generated.WifiBandType;
 import com.ht.wifiadmin.platform.generated.WifiConfigurationType;
@@ -11,7 +12,7 @@ import org.mapstruct.factory.Mappers;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Unit test for {@link com.ht.wifiadmin.mapping.WifiMapper}: verifies the DTO ⇄ generated SOAP model
+ * Unit test for {@link WifiMapper}: verifies the DTO ⇄ generated SOAP model
  * mapping in both directions, including the {@code WPA2_PSK}/{@code WPA_2_PSK} enum bridge that works
  * around {@code xjc}'s digit-splitting of enum constants.
  */

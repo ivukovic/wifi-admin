@@ -1,8 +1,8 @@
-package com.ht.wifiadmin.mapping;
+package com.ht.wifiadmin.model.mapper;
 
 import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
 import com.ht.wifiadmin.model.dto.WifiConfigurationSummaryDto;
-import com.ht.wifiadmin.persistence.WifiConfigEntity;
+import com.ht.wifiadmin.model.jpa.WifiConfigEntity;
 import org.mapstruct.Mapping;
 import org.mapstruct.Mapper;
 

@@ -156,13 +156,17 @@ Izlaže dvije REST metode iz `openapi.yaml` i u pozadini poziva SOAP platformu i
 ## Slojevi
 
 ```
-controller (WifiController)                      → REST/JSON, validacija, HTTP statusi
+controller (WifiController, WifiControllerV2,    → REST/JSON, validacija, HTTP statusi; /2.0 JWT + /auth
+            AuthController)
 service (IWifiService / impl.WifiService,        → poslovna pravila (lozinka vs. enkripcija),
-         validator, PlatformSyncService)            cache-aside + write-through, noćni sync
-  ├── persistence (Postgres read-cache)          → lozinka šifrirana at rest (AES-GCM)
+         validator, PlatformSyncService,            cache-aside + write-through, noćni sync, JWT
+         JwtService)
+  ├── repository + model.jpa (Postgres cache)    → lozinka šifrirana at rest (AES-256-GCM, model.converter)
   └── soap (WifiPlatformSoapClient)              → fault → iznimka (404/502)
         platform.generated (CXF wsdl2java)       → JAX-WS klijent + JAXB beanovi iz WSDL-a
 ```
+
+(Domenski tipovi su u `model.*`: `dto`, `jpa`, `mapper` (MapStruct), `converter`.)
 
 Endpointi: `GET /wifi-parameter/{cpeId}` → SOAP `getCpeID`; `PUT /wifi-parameter` → SOAP `updateCpeId`.
 Greške se mapiraju na **400 / 404 / 502** prema OpenAPI kontraktu.

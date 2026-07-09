@@ -2,7 +2,8 @@ package com.ht.wifiadmin.security;
 
 import com.ht.wifiadmin.inf.config.JwtProperties;
 import com.ht.wifiadmin.model.dto.Role;
-import com.ht.wifiadmin.persistence.UserEntity;
+import com.ht.wifiadmin.model.jpa.UserEntity;
+import com.ht.wifiadmin.service.impl.JwtService;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

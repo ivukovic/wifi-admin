@@ -1,4 +1,4 @@
-package com.ht.wifiadmin.persistence;
+package com.ht.wifiadmin.model.converter;
 
 import com.ht.wifiadmin.inf.config.CryptoProperties;
 import jakarta.persistence.AttributeConverter;

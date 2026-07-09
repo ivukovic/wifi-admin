@@ -1,5 +1,6 @@
-package com.ht.wifiadmin.persistence;
+package com.ht.wifiadmin.repository;
 
+import com.ht.wifiadmin.model.jpa.UserEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Optional;

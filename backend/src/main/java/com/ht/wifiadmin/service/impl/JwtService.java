@@ -1,7 +1,7 @@
-package com.ht.wifiadmin.security;
+package com.ht.wifiadmin.service.impl;
 
 import com.ht.wifiadmin.inf.config.JwtProperties;
-import com.ht.wifiadmin.persistence.UserEntity;
+import com.ht.wifiadmin.model.jpa.UserEntity;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;

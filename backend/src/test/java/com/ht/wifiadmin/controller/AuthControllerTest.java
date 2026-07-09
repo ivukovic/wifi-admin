@@ -2,10 +2,10 @@ package com.ht.wifiadmin.controller;
 
 import com.ht.wifiadmin.inf.config.SecurityConfig;
 import com.ht.wifiadmin.model.dto.Role;
-import com.ht.wifiadmin.persistence.UserEntity;
-import com.ht.wifiadmin.persistence.UserRepository;
-import com.ht.wifiadmin.security.JwtAuthFilter;
-import com.ht.wifiadmin.security.JwtService;
+import com.ht.wifiadmin.model.jpa.UserEntity;
+import com.ht.wifiadmin.repository.UserRepository;
+import com.ht.wifiadmin.inf.web.filter.JwtAuthFilter;
+import com.ht.wifiadmin.service.impl.JwtService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;

@@ -1,12 +1,12 @@
 package com.ht.wifiadmin.service.impl;
 
 import com.ht.wifiadmin.inf.config.CacheProperties;
-import com.ht.wifiadmin.mapping.WifiMapper;
-import com.ht.wifiadmin.mapping.WifiPersistenceMapper;
+import com.ht.wifiadmin.model.mapper.WifiMapper;
+import com.ht.wifiadmin.model.mapper.WifiPersistenceMapper;
 import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
 import com.ht.wifiadmin.model.dto.WifiConfigurationSummaryDto;
-import com.ht.wifiadmin.persistence.WifiConfigEntity;
-import com.ht.wifiadmin.persistence.WifiConfigRepository;
+import com.ht.wifiadmin.model.jpa.WifiConfigEntity;
+import com.ht.wifiadmin.repository.WifiConfigRepository;
 import com.ht.wifiadmin.platform.generated.WifiConfigurationType;
 import com.ht.wifiadmin.service.IWifiService;
 import com.ht.wifiadmin.service.impl.validator.WifiConfigValidator;

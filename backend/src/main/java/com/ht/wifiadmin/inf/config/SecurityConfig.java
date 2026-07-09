@@ -1,6 +1,6 @@
 package com.ht.wifiadmin.inf.config;
 
-import com.ht.wifiadmin.security.JwtAuthFilter;
+import com.ht.wifiadmin.inf.web.filter.JwtAuthFilter;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;

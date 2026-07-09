@@ -1,5 +1,6 @@
-package com.ht.wifiadmin.persistence;
+package com.ht.wifiadmin.model.jpa;
 
+import com.ht.wifiadmin.model.converter.EncryptedStringConverter;
 import com.ht.wifiadmin.model.dto.EncryptionType;
 import com.ht.wifiadmin.model.dto.WifiBand;
 import jakarta.persistence.Column;

@@ -6,25 +6,36 @@ SOAP platform described in [`../wsdl/wifi-platform.wsdl`](../wsdl/wifi-platform.
 business model JSON ⇄ SOAP in both directions.
 
 - **Stack:** Java 25 (LTS), Spring Boot 4.0, Maven, **Apache CXF** (SOAP client generated from the WSDL).
-- `GET /wifi-parameter/{cpeId}` → SOAP `getCpeID`
-- `PUT /wifi-parameter` → SOAP `updateCpeId` (this changes the **whole WiFi configuration**, despite the name)
+
+**Endpoints** (all documented in the served OpenAPI / Scalar, see *API documentation* below):
+
+| Method & path | Auth | Notes |
+|---------------|------|-------|
+| `GET /wifi-parameter/{cpeId}` | — (open) | legacy → SOAP `getCpeID` |
+| `PUT /wifi-parameter` | — (open) | legacy → SOAP `updateCpeId` (changes the **whole config**, despite the name) |
+| `POST /auth/login` | — (open) | `{username, password}` → `{token, role}` (JWT) |
+| `GET /2.0/wifi-parameter` | JWT (ADMIN/VIEWER) | **paginated list** of summaries (no password) |
+| `GET /2.0/wifi-parameter/{cpeId}` | JWT (ADMIN/VIEWER) | full config |
+| `PUT /2.0/wifi-parameter` | JWT (**ADMIN**) | VIEWER → 403 |
 
 ## Architecture
 
 ```
-controller (WifiController)                       REST/JSON, bean validation, HTTP verbs
+controller (WifiController, WifiControllerV2,     REST/JSON, validation, HTTP verbs;
+            AuthController)                        JWT-secured /2.0 + /auth/login
         │
-service (IWifiService → impl.WifiService,         business rules (password vs. encryption),
-         impl.validator.WifiConfigValidator,      cache-aside read + write-through, nightly sync
-         impl.PlatformSyncService)
+service (IWifiService → impl.WifiService,          business rules (password vs. encryption),
+         impl.validator, impl.PlatformSyncService, cache-aside + write-through, nightly sync,
+         impl.JwtService, impl.UserSeeder)         JWT issue/verify, demo-user seeding
         │
-        ├── persistence (WifiConfigEntity,         Postgres read-cache; password encrypted at rest
-        │   Repository, EncryptedStringConverter)  (mapping.WifiPersistenceMapper: DTO ⇄ entity, MapStruct)
+        ├── repository (WifiConfigRepository,       Postgres read-cache; password encrypted at rest
+        │   UserRepository) + model.jpa (entities) (model.converter.EncryptedStringConverter;
+        │   + model.mapper (WifiPersistenceMapper)  model.mapper: DTO ⇄ entity, MapStruct)
         │        │
         │     [ Postgres ]
         │
         └── soap (WifiPlatformSoapClient)          fault → exception mapping (404/502)
-                 │  (mapping.WifiMapper: DTO ⇄ SOAP model — MapStruct)
+                 │  (model.mapper.WifiMapper: DTO ⇄ SOAP model — MapStruct)
            platform.generated (CXF wsdl2java:      JAX-WS port + JAXB beans, generated
              WifiPlatformPortType + JAXB beans)    from wsdl/wifi-platform.wsdl at build time
                  │
@@ -33,13 +44,17 @@ service (IWifiService → impl.WifiService,         business rules (password vs.
 
 The `service` layer is the only place that knows both back-ends exist; it decides read-from-cache vs.
 fetch-from-platform. The SOAP details (envelope, prefixes, SOAPAction, faults) never leak above the
-`soap` package, and JPA/entity concerns never leak above `persistence`.
+`soap` package, and JPA/entity concerns stay in `model.jpa` / `repository`.
 
-Cross-cutting concerns live in `inf` (infrastructure): `inf.config` (`@ConfigurationProperties` +
-Spring beans for the SOAP client, persistence, cache, sync, crypto, metrics), `inf.exception.handler`
-(`GlobalExceptionHandler` → `ErrorBody`), `inf.web.filter` (`MDCLoggingFilter` puts a correlation id
-on every request) and `inf.aop` — `RestEndpointLoggingAspect` (controller entry/exit) and
-`MethodTracingAspect` (SOAP-call timing + service-layer trace). See *Resilience & observability* below.
+The `model` package groups the domain types: `model.dto` (REST DTOs), `model.jpa` (JPA entities),
+`model.mapper` (MapStruct mappers), `model.converter` (the AES `EncryptedStringConverter`).
+
+Cross-cutting concerns live in `inf` (infrastructure): `inf.config` (`@ConfigurationProperties` + Spring
+beans for the SOAP client, persistence, cache, sync, crypto, metrics, security/JWT, CORS),
+`inf.exception.handler` (`GlobalExceptionHandler` → `ErrorBody`), `inf.web.filter` (`MDCLoggingFilter`
+correlation id + `JwtAuthFilter` bearer-token auth) and `inf.aop` — `RestEndpointLoggingAspect`
+(controller entry/exit) and `MethodTracingAspect` (SOAP-call timing + service-layer trace). See
+*Resilience & observability* below.
 
 The SOAP client is **generated from the contract** by the `cxf-codegen-plugin` (`wsdl2java`) into
 `target/generated-sources/cxf` (package `com.ht.wifiadmin.platform.generated`) — so the client always
