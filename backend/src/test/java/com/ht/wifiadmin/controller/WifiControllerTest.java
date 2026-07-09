@@ -6,6 +6,7 @@ import com.ht.wifiadmin.inf.exception.PlatformException;
 import com.ht.wifiadmin.model.dto.EncryptionType;
 import com.ht.wifiadmin.model.dto.WifiBand;
 import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
+import com.ht.wifiadmin.security.JwtService;
 import com.ht.wifiadmin.service.impl.WifiService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +37,11 @@ class WifiControllerTest {
 
     @MockitoBean
     private WifiService wifiService;
+
+    // Security is on the classpath now, so the slice instantiates JwtAuthFilter (a Filter bean); mock its
+    // JwtService dependency so the context loads. Filters are disabled, so it never actually runs here.
+    @MockitoBean
+    private JwtService jwtService;
 
     @Test
     void getReturnsConfiguration() throws Exception {

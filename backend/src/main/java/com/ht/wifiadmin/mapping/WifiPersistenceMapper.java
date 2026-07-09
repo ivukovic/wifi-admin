@@ -1,6 +1,7 @@
 package com.ht.wifiadmin.mapping;
 
 import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
+import com.ht.wifiadmin.model.dto.WifiConfigurationSummaryDto;
 import com.ht.wifiadmin.persistence.WifiConfigEntity;
 import org.mapstruct.Mapping;
 import org.mapstruct.Mapper;
@@ -17,4 +18,7 @@ public interface WifiPersistenceMapper {
     WifiConfigEntity toEntity(WifiConfigurationDto dto);
 
     WifiConfigurationDto toDto(WifiConfigEntity entity);
+
+    /** List-view projection: no password, plus {@code lastSyncedAt} (both field names line up with the entity). */
+    WifiConfigurationSummaryDto toSummary(WifiConfigEntity entity);
 }

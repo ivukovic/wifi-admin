@@ -54,5 +54,20 @@ services:
     ports:
       - "8081:8081"
 
+  # Frontend SPA (React + nginx). Independent image from the backend; the built
+  # bundle is configured at container start via API_BASE_URL (see frontend/docker-
+  # entrypoint.sh). The browser calls the REST API from the host, so API_BASE_URL
+  # must be the host-published backend URL (localhost:8081), NOT the compose service
+  # name. UI is published on 8082 because 8081 is taken by the backend above.
+  wifi-admin-ui:
+    build: ./frontend
+    container_name: wifi-admin-ui
+    depends_on:
+      - wifi-admin
+    environment:
+      API_BASE_URL: "http://localhost:8081"
+    ports:
+      - "8082:80"
+
 volumes:
   wifi-admin-db-data:

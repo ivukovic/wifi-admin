@@ -183,12 +183,16 @@ From the **repository root** (builds this backend and starts it next to the mock
 docker compose up -d --build
 ```
 
-Compose starts three services — the SOAP mock, **Postgres**, and this API (wired to both via env).
+Compose starts the whole stack — the SOAP mock, **Postgres**, this API, and the **React UI** (the UI is a
+separate project under [`../frontend/`](../frontend/); this README covers the backend only).
 
 - REST API: <http://localhost:8081>
+- UI (React): <http://localhost:8082> (login `admin`/`admin123` or `viewer`/`viewer123`)
 - Mock (SOAP): <http://localhost:8080/platform>
 - Postgres: `localhost:5432` (db `wifiadmin`, user/pass `wifi`/`wifi`)
 - Health: <http://localhost:8081/actuator/health>
+
+To start just the backend and its dependencies (no UI): `docker compose up -d platform-mock postgres wifi-admin`.
 
 ### Option B — run the app locally, mock + DB in Docker
 
@@ -210,17 +214,50 @@ Two Fly apps (mock + API), both auto-stopping when idle. See
 ## Security
 
 The bundled OpenAPI contract ([`../openapi/openapi.yaml`](../openapi/openapi.yaml)) **declares no security
-scheme**, so the REST API is intentionally left open — an exact 1:1 with the contract (the two
-`/wifi-parameter` endpoints require no authentication). The "security" bonus task is instead addressed at
-the layers the contract doesn't dictate:
+scheme**, so the two **legacy** endpoints (`GET /wifi-parameter/{cpeId}`, `PUT /wifi-parameter`) are left
+**fully open** — an exact 1:1 with the contract, unchanged and unauthenticated for backward compatibility.
+Authentication is instead added on a **new, versioned API surface** (`/2.0`) that exposes the same
+functionality through the same service layer, without touching the legacy endpoints. Beyond that:
 
 - the WiFi password is **encrypted at rest** by `EncryptedStringConverter` — never in clear text, so a DB
   dump / backup / DBA snoop is useless without the key;
 - the `prod` profile **fails fast** if a required secret (`SPRING_DATASOURCE_PASSWORD`, `WIFI_DB_SECRET`) is absent;
-- the service is **stateless** (no sessions), ready for authentication at the edge (API gateway / reverse proxy).
+- the API is **stateless** (no sessions) — JWT bearer tokens, no server-side state.
 
-Adding HTTP Basic (or JWT) is a one-bean change — a `SecurityFilterChain` with `httpBasic()` and the docs /
-health paths permitted — but it is deliberately omitted so the running API matches the given contract exactly.
+### JWT authentication + RBAC (`/2.0`)
+
+The new `/2.0/wifi-parameter` API version is protected with stateless **JWT** bearer tokens and two roles:
+
+| Role        | `GET /2.0/wifi-parameter` (list) | `GET /2.0/wifi-parameter/{cpeId}` | `PUT /2.0/wifi-parameter` |
+|-------------|:--------------------------------:|:---------------------------------:|:-------------------------:|
+| **ADMIN**   | ✅ 200                           | ✅ 200                            | ✅ 200                    |
+| **VIEWER**  | ✅ 200                           | ✅ 200                            | ⛔ 403                    |
+| *no token*  | ⛔ 401                           | ⛔ 401                            | ⛔ 401                    |
+
+- **List endpoint (paginated):** `GET /2.0/wifi-parameter` returns a **page of summaries** from the local
+  store (no platform call — the platform has no "list" operation). Standard Spring paging params:
+  `?page=0&size=20&sort=cpeId` (defaults: page 0, size 20, sorted by `cpeId`). The body is a Spring `Page`
+  (`content`, `totalElements`, `totalPages`, `number`, `size`, …). Each item is a
+  `WifiConfigurationSummaryDto`: `{ cpeId, wifiBand, ssid, encryptionType, lastSyncedAt }` — **no password**,
+  so the secret never leaves the store for the list view. Used by the frontend table/cards.
+- **Login:** `POST /auth/login` with `{username, password}` → `{token, role}`. Send the token as
+  `Authorization: Bearer <token>` on `/2.0` calls. Tokens are HS256 and expire after
+  `app.jwt.expiration-minutes` (default 15 min); the signing secret is `app.jwt.secret` (`JwtService`).
+- **Demo users** (seeded on startup when `app_user` is empty, BCrypt-hashed — *demo only, never reuse*):
+  `admin`/`admin123` (ADMIN), `viewer`/`viewer123` (VIEWER). Passwords are stored only as BCrypt hashes.
+- **Filter chain** (`SecurityConfig`): a `JwtAuthFilter` (`OncePerRequestFilter`) populates the security
+  context from a valid token; the legacy endpoints, `/auth/login`, the docs and health stay `permitAll`.
+  Failed login returns a generic `INVALID_CREDENTIALS` (never reveals whether a username exists).
+- **CORS:** the browser frontend runs on a different origin (`:8082`), so its origin is allowlisted via
+  `app.cors.allowed-origins` (default `http://localhost:8082`, comma-separated / `APP_CORS_ALLOWED_ORIGINS`).
+  Preflight is handled by the security chain; a disallowed origin gets no `Access-Control-Allow-Origin`.
+- **Versioning:** Spring Boot 4's native API versioning (`version = "2.0"` on the mappings). Because the
+  built-in path-segment strategy treats *every* request's first segment as a version (which rejects the
+  legacy paths), a small custom `ApiVersionResolver` in `WebConfig` reads the first segment only when it
+  looks like a version — so legacy / `/auth` / `/docs` / `/actuator` are unaffected.
+
+> **Out of scope** (future work, not implemented): refresh tokens, password reset, user self-registration /
+> management, and deprecating the legacy unversioned endpoints (they stay indefinitely).
 
 ### Password encryption at rest
 
@@ -259,6 +296,9 @@ the key.
 | `app.crypto.secret`        | `WIFI_DB_SECRET`          | secret for the at-rest key (HKDF-derived, ≥ 32 chars); dev-only default — **override in prod** |
 | `app.crypto.key-version`   |                           | `v1` (tag on new ciphertexts, for rotation) |
 | `app.crypto.min-secret-length` |                       | `32` (startup fail-fast floor)   |
+| `app.jwt.secret`           | `JWT_SECRET`              | HS256 signing secret (≥ 32 chars); dev-only default — **override in prod** |
+| `app.jwt.expiration-minutes` |                         | `15` (JWT lifetime)              |
+| `app.cors.allowed-origins` | `APP_CORS_ALLOWED_ORIGINS` | `http://localhost:8082` (browser frontend origin) |
 
 Profiles: `dev` (`-Dspring-boot.run.profiles=dev`) raises log verbosity; `prod`
 (`SPRING_PROFILES_ACTIVE=prod`) drops every insecure default — `SPRING_DATASOURCE_PASSWORD` and
@@ -281,6 +321,29 @@ curl -s -X PUT http://localhost:8081/wifi-parameter \
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8081/wifi-parameter/CPE_999
 ```
 
+The secured **`/2.0`** API needs a JWT (see *Security*). Log in, then send the token as a bearer:
+
+```bash
+# Log in (viewer = read-only, admin = read + write)
+TOKEN=$(curl -s -X POST http://localhost:8081/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"admin123"}' | jq -r .token)
+
+# GET /2.0 list — paginated summaries (ADMIN or VIEWER) -> 200
+curl -s "http://localhost:8081/2.0/wifi-parameter?page=0&size=20&sort=cpeId" -H "Authorization: Bearer $TOKEN"
+
+# GET /2.0 single (ADMIN or VIEWER) -> 200
+curl -s http://localhost:8081/2.0/wifi-parameter/CPE_001 -H "Authorization: Bearer $TOKEN"
+
+# PUT /2.0 (ADMIN only; VIEWER -> 403) -> 200
+curl -s -X PUT http://localhost:8081/2.0/wifi-parameter \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"cpeId":"CPE_001","wifiBand":"BAND_5_GHZ","ssid":"Office-5G","encryptionType":"WPA2_PSK","password":"new-pass-123"}'
+
+# No token -> 401
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8081/2.0/wifi-parameter/CPE_001
+```
+
 See [`requests.http`](requests.http) for a ready-to-run set (IntelliJ HTTP client / VS Code REST Client).
 
 ## Test
@@ -297,14 +360,21 @@ mvn verify    # unit + the *IT integration test + coverage + javadoc gate (needs
 - `WifiMapperTest` — DTO ⇄ generated SOAP model, incl. the `WPA2_PSK`/`WPA_2_PSK` enum bridge.
 - `WifiControllerTest` — REST contract and HTTP status mapping (`@WebMvcTest`).
 - `PlatformSyncServiceTest` — the nightly sync refreshes every configured CPE and keeps going when one fails.
+- `JwtServiceTest` — token generation (username + role), expiry, and rejection of tampered / wrongly-signed tokens.
+- `AuthControllerTest` — login success (both roles) and failure (wrong password, unknown user) → generic 401 (`@WebMvcTest`).
 
-**Integration test** (Failsafe, `mvn verify`):
+**Integration tests** (Failsafe, `mvn verify`):
 - `WifiPlatformIT` — full `@SpringBootTest` driving the REST endpoints through the real generated CXF client
   against a **WireMock**-stubbed platform and a **real Postgres via Testcontainers**. The stubs reproduce the
   mock's quirks (leading newline before `<?xml?>`, undeclared `tns:` in the fault) so it proves
   `LenientSoapResponseInterceptor`, and it exercises the cache-aside path (a second read is served from the DB
   without hitting the platform). Covers GET → 200, unknown CPE → 404, PUT → 200, the served OpenAPI spec,
   and caching.
+- `WifiSecurityIT` — full `@SpringBootTest` (real security chain + native versioning + Testcontainers Postgres
+  with the demo users seeded; `IWifiService` mocked). Proves the legacy endpoints stay open (200, no auth), the
+  `/2.0` RBAC (VIEWER GET → 200 / PUT → 403, ADMIN GET & PUT → 200, no token → 401), the **paginated list**
+  endpoint (`GET /2.0/wifi-parameter` → a Spring `Page` of summaries, no password, 401 without a token), and
+  **CORS** (the allowed frontend origin is echoed in `Access-Control-Allow-Origin`).
 
 > `*IT` needs **Docker** running (Testcontainers); it is named `*IT` so only Failsafe/`mvn verify` runs it,
 > keeping `mvn test` fast and Docker-free.

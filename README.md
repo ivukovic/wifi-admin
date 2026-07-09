@@ -137,8 +137,9 @@ curl -s -X POST "http://localhost:8080/platform" \
 | [openapi/openapi.yaml](openapi/openapi.yaml) | OpenAPI **3.0.3** za REST API |
 | [wsdl/wifi-platform.wsdl](wsdl/wifi-platform.wsdl) | WSDL platforme (SOAP 1.1, document/literal) |
 | [mockoon/platform-mock.json](mockoon/platform-mock.json) | Mockoon okruženje (generirano skriptom) |
-| [docker-compose.yml](docker-compose.yml) | Mockoon CLI kontejner + backend servis |
+| [docker-compose.yml](docker-compose.yml) | Cijeli stack: Mockoon mock + Postgres + backend + frontend (UI) |
 | [backend/](backend/) | **Rješenje kandidata** — REST→SOAP backend (Spring Boot 4, Java 25) |
+| [frontend/](frontend/) | **Rješenje kandidata** — React SPA (Vite + shadcn/Base UI): login + RBAC tablica |
 | [deploy/fly/](deploy/fly/) | Fly.io konfiguracija za cloud deploy (mock + API) |
 
 ---
@@ -150,6 +151,7 @@ Izlaže dvije REST metode iz `openapi.yaml` i u pozadini poziva SOAP platformu i
 
 - Detaljna dokumentacija (arhitektura, error-mapping, poslovna pravila, testovi): [`backend/README.md`](backend/README.md)
 - Primjeri poziva: [`backend/requests.http`](backend/requests.http)
+- **Frontend** (React SPA — login + RBAC tablica): [`frontend/`](frontend/), vidi [`frontend/README.md`](frontend/README.md)
 
 ## Slojevi
 
@@ -178,40 +180,42 @@ zahtjev. Tri sitne prilagodbe zbog neuredog mocka (reset veze na `java.net.http`
 - **Baza + cache** (dodatni zadatak): Postgres kao materijalizirani read-cache — `GET` se poslužuje iz baze (cache-aside + TTL), `PUT` je write-through prema platformi (izvor istine). Lozinka je **šifrirana at rest** (AES-GCM).
 - **Noćni scheduler** (dodatni zadatak): `@Scheduled` sinkronizacija konfigurabilnog seta CPE-ova (vrijeme i broj preko configa); jedan neuspjeh se logira, sync nastavlja.
 - **Logiranje i profili** (dodatni zadatak): correlation-id u logovima (MDC + AOP), `dev`/`prod` konfiguracija preko env varijabli (prod fail-fast bez tajni).
+- **Autentikacija & RBAC** (dodatni zadatak): nova verzionirana `/2.0` površina štićena **JWT**-om (ADMIN = GET+PUT, VIEWER = GET, bez tokena → 401), `GET /2.0/wifi-parameter` **paginirana lista** summary-ja (za frontend tablicu), `POST /auth/login`, BCrypt hashevi, Spring Boot 4 native versioning, **CORS** za frontend origin; **legacy endpointi ostaju otvoreni** (1:1 s ugovorom).
 - **Resilience & observability:** native `@Retryable` (Spring Boot 4, bez lib-a; policy preko `platform.retry.*`) retryja transient SOAP greške s exponential backoffom (404 se ne retryja); AOP aspekt mjeri trajanje SOAP poziva; Micrometer metrika `platform.soap.calls` na `/actuator/metrics`.
 - **Testovi:** unit (Surefire, `mvn test`) + integracijski `*IT` (Failsafe, `mvn verify`: WireMock stub platforme + **Postgres preko Testcontainersa**) — pokriva cache-hit, 404, i leniency interceptor. **JaCoCo** prag (≥ 80% linije / 55% grane) i **javadoc doclint** gate padaju build ako se prekrše.
 - **CI:** GitHub Actions `mvn clean verify` (JDK 25) na svaki push/PR na `main` — jednom komandom prolaze svi gateovi (unit, IT, coverage, doclint).
+- **React frontend** (dodatni zadatak): u [`frontend/`](frontend/) — React SPA (Vite + shadcn/**Base UI**) s loginom, auth kontekstom i **RBAC** tablicom (VIEWER read-only bez edit gumba, ADMIN edit preko modala); konzumira `/2.0` (JWT, **paginirana lista** summary-ja, single GET/PUT). Ships kao **Docker image** — compose servis `wifi-admin-ui` na `:8082`.
 
-### Sigurnost (svjesna odluka)
+### Sigurnost
 
-Priloženi OpenAPI ugovor ([openapi/openapi.yaml](openapi/openapi.yaml)) **ne definira nijednu security
-shemu**, pa je REST API namjerno ostavljen otvorenim — 1:1 s kontraktom (endpointi ne traže autentikaciju).
-Traženu „sigurnost" iz dodatnih zadataka pokrivam na slojevima koje ugovor ne propisuje:
+Priloženi OpenAPI ugovor ([openapi/openapi.yaml](openapi/openapi.yaml)) **ne definira security shemu**, pa
+**legacy** endpointi (`/wifi-parameter`) ostaju **otvoreni** — 1:1 s kontraktom, nepromijenjeni. Autentikacija
+je dodana na **novoj verzioniranoj `/2.0` površini** (JWT + RBAC), bez diranja legacy endpointa:
 
-- lozinka je **šifrirana at rest** (AES-GCM) — nikad se ne sprema u čistom tekstu;
-- `prod` profil **fail-fast** odbija start bez obaveznih tajni (`SPRING_DATASOURCE_PASSWORD`, `WIFI_DB_SECRET`);
-- servis je **stateless** — spreman za autentikaciju na rubu (API gateway / reverse proxy).
+- `/2.0/wifi-parameter` traži **JWT** (`Authorization: Bearer`) — **ADMIN** = GET+PUT, **VIEWER** = GET (PUT → 403), bez tokena → 401;
+- `POST /auth/login` (username/password → `{token, role}`); demo useri `admin`/`admin123` i `viewer`/`viewer123` (BCrypt, seed na startu);
+- verzioniranje preko Spring Boot 4 native `version` atributa; lozinka CPE-a **šifrirana at rest** (AES-256-GCM + HKDF), `prod` fail-fast bez tajni, servis stateless.
 
-HTTP Basic (ili JWT) dodaje se trivijalno — jedan `SecurityFilterChain` bean — ali je izostavljen da
-ponašanje ostane vjerno priloženom ugovoru. Detalji: [`backend/README.md`](backend/README.md#security).
+Detalji: [`backend/README.md`](backend/README.md#security).
 
 ### Preostalo (opcionalno)
 
-- **React frontend** koji poziva REST API (dodatni zadatak) — nije implementiran.
 - **Fly.io deploy** — konfiguracija postoji u [`deploy/fly/`](deploy/fly/), ali nije aktivno deployano.
-- **HTTP autentikacija** — svjesno izostavljena (vidi *Sigurnost* gore).
+- **JWT dodaci** — refresh tokeni, reset lozinke, registracija/CRUD korisnika (izvan opsega ovog zadatka).
 
 ## Kako pokrenuti
 
-**A) Sve u Dockeru (preporučeno za ocjenjivanje)** — iz roota (build backenda + mock + Postgres):
+**A) Sve u Dockeru (preporučeno za ocjenjivanje)** — iz roota; jedan `up` diže **cijeli stack** (mock + Postgres + backend + UI):
 
 ```bash
 docker compose up -d --build
-# REST API: http://localhost:8081  |  mock (SOAP): http://localhost:8080/platform  |  Postgres: localhost:5432
+# UI:  http://localhost:8082   (login: admin/admin123 ili viewer/viewer123)
+# API: http://localhost:8081   |  mock (SOAP): http://localhost:8080/platform  |  Postgres: localhost:5432
 curl -s http://localhost:8081/wifi-parameter/CPE_001
 ```
 
-Interaktivna dokumentacija (Scalar) je na `/docs`, OpenAPI spec na `/openapi.yaml`, health na `/actuator/health`.
+UI (React) je na `:8082` i zove REST API na `:8081`. Interaktivna backend dokumentacija (Scalar) je na
+`http://localhost:8081/docs`, OpenAPI spec na `/openapi.yaml`, health na `/actuator/health`.
 
 **B) Razvoj (mock + baza u Dockeru, app lokalno):**
 

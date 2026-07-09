@@ -4,6 +4,7 @@ import com.ht.wifiadmin.inf.config.CacheProperties;
 import com.ht.wifiadmin.mapping.WifiMapper;
 import com.ht.wifiadmin.mapping.WifiPersistenceMapper;
 import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
+import com.ht.wifiadmin.model.dto.WifiConfigurationSummaryDto;
 import com.ht.wifiadmin.persistence.WifiConfigEntity;
 import com.ht.wifiadmin.persistence.WifiConfigRepository;
 import com.ht.wifiadmin.platform.generated.WifiConfigurationType;
@@ -12,6 +13,8 @@ import com.ht.wifiadmin.service.impl.validator.WifiConfigValidator;
 import com.ht.wifiadmin.soap.WifiPlatformSoapClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,6 +40,21 @@ public class WifiService implements IWifiService {
     private final WifiConfigRepository repository;
     private final WifiPersistenceMapper persistenceMapper;
     private final CacheProperties cacheProperties;
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Lists straight from the store — no platform call (the platform has no "list" operation). Mapped to
+     * summaries so the password never leaves the store for the list view.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public Page<WifiConfigurationSummaryDto> listWifiParameters(Pageable pageable) {
+        Page<WifiConfigurationSummaryDto> page = repository.findAll(pageable).map(persistenceMapper::toSummary);
+        log.info("GET wifi-parameter list — page {} ({} of {} CPE(s))",
+                page.getNumber(), page.getNumberOfElements(), page.getTotalElements());
+        return page;
+    }
 
     /**
      * {@inheritDoc}

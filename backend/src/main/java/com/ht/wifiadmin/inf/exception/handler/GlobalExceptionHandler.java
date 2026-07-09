@@ -1,6 +1,7 @@
 package com.ht.wifiadmin.inf.exception.handler;
 
 import com.ht.wifiadmin.inf.exception.CpeNotFoundException;
+import com.ht.wifiadmin.inf.exception.InvalidCredentialsException;
 import com.ht.wifiadmin.inf.exception.InvalidWifiConfigException;
 import com.ht.wifiadmin.inf.exception.PlatformException;
 import com.ht.wifiadmin.model.dto.ErrorBody;
@@ -47,6 +48,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorBody> handleUnreadable(HttpMessageNotReadableException ex) {
         return badRequest("Malformed JSON request body", "MALFORMED_REQUEST");
+    }
+
+    // --- 401 Unauthorized (failed login) ---------------------------------------------------------
+
+    @ExceptionHandler(InvalidCredentialsException.class)
+    public ResponseEntity<ErrorBody> handleInvalidCredentials(InvalidCredentialsException ex) {
+        return status(HttpStatus.UNAUTHORIZED, ex.getMessage(), "INVALID_CREDENTIALS");
     }
 
     // --- 404 Not Found ---------------------------------------------------------------------------

@@ -4,6 +4,9 @@ import com.ht.wifiadmin.inf.exception.CpeNotFoundException;
 import com.ht.wifiadmin.inf.exception.InvalidWifiConfigException;
 import com.ht.wifiadmin.inf.exception.PlatformException;
 import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
+import com.ht.wifiadmin.model.dto.WifiConfigurationSummaryDto;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 /**
  * Application service for reading and updating a CPE's WiFi configuration.
@@ -16,6 +19,16 @@ import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
  * @see com.ht.wifiadmin.service.impl.WifiService
  */
 public interface IWifiService {
+
+    /**
+     * Lists the cached WiFi configurations as compact summaries (no password, with {@code lastSyncedAt}) for
+     * the frontend table/cards, one page at a time. Does not call the platform (which has no "list" operation)
+     * — returns whatever has been synced or fetched so far.
+     *
+     * @param pageable the page request (page number, size, sort)
+     * @return a page of cached configuration summaries (possibly empty)
+     */
+    Page<WifiConfigurationSummaryDto> listWifiParameters(Pageable pageable);
 
     /**
      * Returns the current WiFi configuration for a CPE. Served from the store while the cached row is fresh;
