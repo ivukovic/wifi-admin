@@ -52,6 +52,7 @@ services:
       SPRING_DATASOURCE_USERNAME: wifi
       SPRING_DATASOURCE_PASSWORD: wifi
       APP_SYNC_CRON: "0 0 2 * * *"
+      APP_SYNC_ZONE: Europe/Zagreb
     ports:
       - "8081:8081"
 

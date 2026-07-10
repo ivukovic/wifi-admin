@@ -37,7 +37,7 @@ public class PlatformSyncService {
      * and skipped so the remaining CPEs still sync; a summary (synced / skipped counts) is logged at the end.
      * Triggered automatically by the {@code app.sync.cron} schedule.
      */
-    @Scheduled(cron = "${app.sync.cron}")
+    @Scheduled(cron = "${app.sync.cron}", zone = "${app.sync.zone}")
     public void syncFromPlatform() {
         List<String> cpeIds = cpeIds();
         int total = cpeIds.size();

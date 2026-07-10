@@ -157,9 +157,10 @@ stays the source of truth; the database is a materialised read-cache.
   confirmed result is written to the store. A platform failure (502) leaves the database untouched.
 - **Startup + nightly sync.** `PlatformSyncService` warms the read-cache once on `ApplicationReadyEvent`,
   immediately after the app has started, then refreshes the same configured CPE set on the scheduled cron
-  (`@Scheduled`, `app.sync.cron`, default 02:00 every day). CPE ids are generated from
-  `app.sync.cpe-id-prefix` + `001..count`. Each CPE is refreshed independently — one failure is logged and
-  the run continues. The platform has no "list" operation, hence the configured id set.
+  (`@Scheduled`, `app.sync.cron`, default 02:00 every day in `app.sync.zone`, default `Europe/Zagreb`).
+  Containers normally run on UTC, so the scheduler zone is configured explicitly. CPE ids are generated
+  from `app.sync.cpe-id-prefix` + `001..count`. Each CPE is refreshed independently — one failure is logged
+  and the run continues. The platform has no "list" operation, hence the configured id set.
 - **Password at rest is encrypted** (`EncryptedStringConverter`) — never stored in clear text; a database
   dump alone is useless without the key. See *Security* below for the scheme (AES-256-GCM, HKDF-derived key,
   versioned for rotation). `last_synced_at` records freshness.
@@ -319,6 +320,7 @@ the key.
 | `spring.datasource.password` | `SPRING_DATASOURCE_PASSWORD` | `wifi`                     |
 | `app.cache.max-age`        |                           | `15m` (read-cache TTL)           |
 | `app.sync.cron`            | `APP_SYNC_CRON`           | `0 0 2 * * *` (daily at 02:00; startup sync runs separately) |
+| `app.sync.zone`            | `APP_SYNC_ZONE`           | `Europe/Zagreb`                  |
 | `app.sync.cpe-id-prefix` / `app.sync.count` |          | `CPE_` / `12`                    |
 | `app.crypto.secret`        | `WIFI_DB_SECRET`          | secret for the at-rest key (HKDF-derived, ≥ 32 chars); dev-only default — **override in prod** |
 | `app.crypto.key-version`   |                           | `v1` (tag on new ciphertexts, for rotation) |

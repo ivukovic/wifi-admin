@@ -27,7 +27,7 @@ class PlatformSyncServiceTest {
 
     @Test
     void syncsAllConfiguredCpesAndContinuesWhenOneFails() {
-        SyncProperties properties = new SyncProperties("0 0 2 * * *", "CPE_", 3);
+        SyncProperties properties = new SyncProperties("0 0 2 * * *", "Europe/Zagreb", "CPE_", 3);
         PlatformSyncService sync = new PlatformSyncService(wifiService, properties);
 
         // CPE_002 fails — the run must still refresh CPE_001 and CPE_003.
@@ -45,7 +45,7 @@ class PlatformSyncServiceTest {
 
     @Test
     void syncsConfiguredCpesOnStartup() {
-        SyncProperties properties = new SyncProperties("0 0 2 * * *", "CPE_", 2);
+        SyncProperties properties = new SyncProperties("0 0 2 * * *", "Europe/Zagreb", "CPE_", 2);
         PlatformSyncService sync = new PlatformSyncService(wifiService, properties);
 
         sync.syncOnStartup();
