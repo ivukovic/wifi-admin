@@ -168,6 +168,21 @@ stays the source of truth; the database is a materialised read-cache.
 Schema is owned by **Flyway** (`db/migration/V1__create_wifi_config.sql`); Hibernate runs in `validate`
 mode. H2 is not used — dev/prod run Postgres (docker-compose), tests run a real Postgres via Testcontainers.
 
+### Sync flow
+
+The sync path has two triggers and one implementation. Startup sync is fired by `ApplicationReadyEvent`, so
+the read-cache is warm as soon as the app comes up. The recurring sync is fired by Spring scheduling at
+`app.sync.cron` in `app.sync.zone` (`Europe/Zagreb` by default). Both paths call the same
+`syncFromPlatform()` method.
+
+![Startup and nightly sync UML sequence](docs/sync-sequence-uml.svg)
+
+PlantUML source: [`docs/sync-flow.puml`](docs/sync-flow.puml).
+
+If one CPE fails, the exception is caught inside the loop, logged as `SKIPPED`, and the next configured CPE
+is still refreshed. The sync does not require a platform "list" operation; the configured prefix and count
+define the refresh set.
+
 ## Resilience & observability
 
 The platform is a flaky external SOAP service, so calls to it are made resilient and observable — all with
@@ -190,6 +205,25 @@ zero extra libraries (Spring Boot 4 / Framework 7 natives + Micrometer, which sh
   pattern and the `X-Correlation-Id` response header); `MethodTracingAspect` adds a DEBUG trace of the
   `service.impl` layer (args, result, duration) in the `dev` profile.
 - **Health.** `/actuator/health` (liveness/readiness probes enabled) stays public for orchestrators.
+
+### Logging flow
+
+Every HTTP request gets a correlation id before it reaches Spring MVC. If the caller sends
+`X-Correlation-Id`, that value is reused; otherwise `MDCLoggingFilter` generates a UUID. The id is stored in
+SLF4J's MDC, echoed back in the response header and printed by the configured log pattern, so REST logs,
+service traces and SOAP timing can be tied back to the same request.
+
+![Logging and observability UML sequence](docs/logging-sequence-uml.svg)
+
+PlantUML source: [`docs/logging-flow.puml`](docs/logging-flow.puml).
+
+| Component | Level | What it logs | Notes |
+|-----------|-------|--------------|-------|
+| `MDCLoggingFilter` | DEBUG | generated/reused correlation id | Always sets `X-Correlation-Id`; clears MDC after the request. |
+| `RestEndpointLoggingAspect` | DEBUG / ERROR | controller entry/exit, request/response payloads, duration, errors | DEBUG payload logging stays off in the `prod` profile. |
+| `MethodTracingAspect.timeSoapCall` | INFO / WARN | SOAP operation duration or failure | Fires for each retry attempt, so platform latency is visible. |
+| `MethodTracingAspect.traceServiceCall` | DEBUG | service method args, result, duration, exception | Active only when DEBUG is enabled, typically `dev`. |
+| Micrometer `@Timed` | metrics | `platform.soap.calls` with operation/exception tags | Exposed through `/actuator/metrics/platform.soap.calls`. |
 
 ## Run
 
@@ -276,6 +310,11 @@ The new `/2.0/wifi-parameter` API version is protected with stateless **JWT** be
 - **Filter chain** (`SecurityConfig`): a `JwtAuthFilter` (`OncePerRequestFilter`) populates the security
   context from a valid token; the legacy endpoints, `/auth/login`, the docs and health stay `permitAll`.
   Failed login returns a generic `INVALID_CREDENTIALS` (never reveals whether a username exists).
+
+![Login and JWT authorization UML sequence](docs/jwt-login-sequence-uml.svg)
+
+PlantUML source: [`docs/jwt-login-flow.puml`](docs/jwt-login-flow.puml).
+
 - **CORS:** the browser frontend runs on a different origin (`:8082`), so its origin is allowlisted via
   `app.cors.allowed-origins` (default `http://localhost:8082`, comma-separated / `APP_CORS_ALLOWED_ORIGINS`).
   Preflight is handled by the security chain; a disallowed origin gets no `Access-Control-Allow-Origin`.
