@@ -51,6 +51,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/wifiadmin
       SPRING_DATASOURCE_USERNAME: wifi
       SPRING_DATASOURCE_PASSWORD: wifi
+      APP_SYNC_CRON: "0 0 2 * * *"
     ports:
       - "8081:8081"
 

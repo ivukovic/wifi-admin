@@ -25,7 +25,7 @@ controller (WifiController, WifiControllerV2,     REST/JSON, validation, HTTP ve
             AuthController)                        JWT-secured /2.0 + /auth/login
         │
 service (IWifiService → impl.WifiService,          business rules (password vs. encryption),
-         impl.validator, impl.PlatformSyncService, cache-aside + write-through, nightly sync,
+         impl.validator, impl.PlatformSyncService, cache-aside + write-through, startup + nightly sync,
          impl.JwtService, impl.UserSeeder)         JWT issue/verify, demo-user seeding
         │
         ├── repository (WifiConfigRepository,       Postgres read-cache; password encrypted at rest
@@ -155,9 +155,11 @@ stays the source of truth; the database is a materialised read-cache.
   by the TTL even between nightly syncs.
 - **Write (`PUT`) — write-through.** The update goes to the platform first (source of truth); only the
   confirmed result is written to the store. A platform failure (502) leaves the database untouched.
-- **Nightly sync.** `PlatformSyncService` (`@Scheduled`, `app.sync.cron`, default 02:00) refreshes a
-  configurable set of CPEs (`app.sync.cpe-id-prefix` + `001..count`). Each CPE is refreshed independently —
-  one failure is logged and the run continues. The platform has no "list" operation, hence the configured id set.
+- **Startup + nightly sync.** `PlatformSyncService` warms the read-cache once on `ApplicationReadyEvent`,
+  immediately after the app has started, then refreshes the same configured CPE set on the scheduled cron
+  (`@Scheduled`, `app.sync.cron`, default 02:00 every day). CPE ids are generated from
+  `app.sync.cpe-id-prefix` + `001..count`. Each CPE is refreshed independently — one failure is logged and
+  the run continues. The platform has no "list" operation, hence the configured id set.
 - **Password at rest is encrypted** (`EncryptedStringConverter`) — never stored in clear text; a database
   dump alone is useless without the key. See *Security* below for the scheme (AES-256-GCM, HKDF-derived key,
   versioned for rotation). `last_synced_at` records freshness.
@@ -316,7 +318,7 @@ the key.
 | `spring.datasource.username` | `SPRING_DATASOURCE_USERNAME` | `wifi`                     |
 | `spring.datasource.password` | `SPRING_DATASOURCE_PASSWORD` | `wifi`                     |
 | `app.cache.max-age`        |                           | `15m` (read-cache TTL)           |
-| `app.sync.cron`            | `APP_SYNC_CRON`           | `0 0 2 * * *` (nightly)          |
+| `app.sync.cron`            | `APP_SYNC_CRON`           | `0 0 2 * * *` (daily at 02:00; startup sync runs separately) |
 | `app.sync.cpe-id-prefix` / `app.sync.count` |          | `CPE_` / `12`                    |
 | `app.crypto.secret`        | `WIFI_DB_SECRET`          | secret for the at-rest key (HKDF-derived, ≥ 32 chars); dev-only default — **override in prod** |
 | `app.crypto.key-version`   |                           | `v1` (tag on new ciphertexts, for rotation) |
@@ -384,7 +386,7 @@ mvn verify    # unit + the *IT integration test + coverage + javadoc gate (needs
 - `WifiConfigValidatorTest` — business rules.
 - `WifiMapperTest` — DTO ⇄ generated SOAP model, incl. the `WPA2_PSK`/`WPA_2_PSK` enum bridge.
 - `WifiControllerTest` — REST contract and HTTP status mapping (`@WebMvcTest`).
-- `PlatformSyncServiceTest` — the nightly sync refreshes every configured CPE and keeps going when one fails.
+- `PlatformSyncServiceTest` — startup and nightly sync refresh every configured CPE and keep going when one fails.
 - `JwtServiceTest` — token generation (username + role), expiry, and rejection of tampered / wrongly-signed tokens.
 - `AuthControllerTest` — login success (both roles) and failure (wrong password, unknown user) → generic 401 (`@WebMvcTest`).
 

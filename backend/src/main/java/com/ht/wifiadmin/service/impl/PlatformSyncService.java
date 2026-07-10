@@ -5,6 +5,8 @@ import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
 import com.ht.wifiadmin.service.IWifiService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -23,6 +25,12 @@ public class PlatformSyncService {
 
     private final IWifiService wifiService;
     private final SyncProperties properties;
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void syncOnStartup() {
+        log.info("Platform sync requested on application startup");
+        syncFromPlatform();
+    }
 
     /**
      * Refreshes every configured CPE from the platform, one at a time. A failure on any single CPE is logged
