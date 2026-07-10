@@ -1,5 +1,6 @@
 package com.ht.wifiadmin.controller;
 
+import com.ht.wifiadmin.model.dto.PageResponse;
 import com.ht.wifiadmin.model.dto.WifiConfigurationDto;
 import com.ht.wifiadmin.model.dto.WifiConfigurationSummaryDto;
 import com.ht.wifiadmin.service.IWifiService;
@@ -43,9 +44,9 @@ public class WifiControllerV2 {
      * @return a page of cached WiFi configuration summaries (HTTP 200)
      */
     @GetMapping(version = "2.0")
-    public Page<WifiConfigurationSummaryDto> listWifiParameters(
+    public PageResponse<WifiConfigurationSummaryDto> listWifiParameters(
             @PageableDefault(size = 20, sort = "cpeId") Pageable pageable) {
-        return wifiService.listWifiParameters(pageable);
+        return PageResponse.from(wifiService.listWifiParameters(pageable));
     }
 
     /**

@@ -32,12 +32,8 @@ export interface WifiConfiguration {
 /**
  * List row for the table — the shape returned by `GET /2.0/wifi-parameter`.
  *
- * The backend currently reuses `WifiConfigurationDto` for the list, which does NOT
- * carry `lastSyncedAt` (and does include `password`, which we ignore). So
- * `lastSyncedAt` is optional here: when absent, the freshness badge and the
- * Synced/Stale cards degrade to "unknown" rather than inventing data. If the backend
- * adds `lastSyncedAt` to the list response, the freshness feature lights up with no
- * frontend change. See README "Backend contract".
+ * The backend returns summaries: cpeId, band, SSID, encryption type and optional
+ * lastSyncedAt. Password is intentionally omitted from the list response.
  */
 export interface WifiConfigSummary {
   cpeId: string;

@@ -62,6 +62,35 @@ describe("apiClient", () => {
     expect(all.map((r) => r.cpeId)).toEqual(["CPE-0", "CPE-1", "CPE-2"]);
   });
 
+  it("accepts the backend stable page response shape", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        content: [
+          {
+            cpeId: "CPE_001",
+            wifiBand: "BAND_2_4_GHZ",
+            ssid: "Office",
+            encryptionType: "WPA2_PSK",
+            lastSyncedAt: "2026-01-01T00:00:00Z",
+          },
+        ],
+        totalElements: 1,
+        totalPages: 1,
+        number: 0,
+        size: 100,
+        numberOfElements: 1,
+        first: true,
+        last: true,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const rows = await makeClient().listWifiConfigs();
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0].cpeId).toBe("CPE_001");
+  });
+
   it("GET/PUT hit the /2.0 paths, never the legacy unversioned ones", async () => {
     // A fresh Response per call — a body can only be read once.
     const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({}));

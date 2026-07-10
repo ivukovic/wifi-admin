@@ -35,6 +35,7 @@ paths:
           required: true
           schema:
             type: string
+            maxLength: 64
           description: CPE identifier that must exist on the platform.
       responses:
         '200':
@@ -193,6 +194,7 @@ paths:
           required: true
           schema:
             type: string
+            maxLength: 64
           description: CPE identifier.
       responses:
         '200':
@@ -255,19 +257,24 @@ components:
       properties:
         cpeId:
           type: string
+          maxLength: 64
           description: CPE identifier.
         wifiBand:
           $ref: '#/components/schemas/WifiBand'
         ssid:
           type: string
-          description: Wireless network name.
+          maxLength: 32
+          description: Wireless network name. Required; maximum 32 characters.
         encryptionType:
           $ref: '#/components/schemas/EncryptionType'
           description: Optional. Defaults to OPEN when omitted.
         password:
           type: string
           nullable: true
-          description: Required for WPA pre-shared-key modes; not allowed for OPEN.
+          maxLength: 63
+          description: >
+            Password business rules: not allowed for OPEN; required for every other
+            encryption type. WPA_PSK, WPA2_PSK and WPA3_SAE require 8-63 characters.
 
     WifiConfigurationSummary:
       type: object
@@ -275,10 +282,12 @@ components:
       properties:
         cpeId:
           type: string
+          maxLength: 64
         wifiBand:
           $ref: '#/components/schemas/WifiBand'
         ssid:
           type: string
+          maxLength: 32
         encryptionType:
           $ref: '#/components/schemas/EncryptionType'
         lastSyncedAt:
@@ -289,15 +298,21 @@ components:
 
     PageWifiConfigurationSummary:
       type: object
-      description: Spring Data Page of WiFi configuration summaries.
+      description: Stable page response of WiFi configuration summaries.
+      required:
+        - content
+        - totalElements
+        - totalPages
+        - number
+        - size
+        - numberOfElements
+        - first
+        - last
       properties:
         content:
           type: array
           items:
             $ref: '#/components/schemas/WifiConfigurationSummary'
-        pageable:
-          type: object
-          additionalProperties: true
         totalElements:
           type: integer
           format: int64
@@ -309,14 +324,9 @@ components:
           type: integer
         numberOfElements:
           type: integer
-        sort:
-          type: object
-          additionalProperties: true
         first:
           type: boolean
         last:
-          type: boolean
-        empty:
           type: boolean
 
     LoginRequest:
