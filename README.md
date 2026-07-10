@@ -159,7 +159,7 @@ Izlaže dvije REST metode iz `openapi.yaml` i u pozadini poziva SOAP platformu i
 controller (WifiController, WifiControllerV2,    → REST/JSON, validacija, HTTP statusi; /2.0 JWT + /auth
             AuthController)
 service (IWifiService / impl.WifiService,        → poslovna pravila (lozinka vs. enkripcija),
-         validator, PlatformSyncService,            cache-aside + write-through, noćni sync, JWT
+         validator, PlatformSyncService,            cache-aside + write-through, startup + noćni sync, JWT
          JwtService)
   ├── repository + model.jpa (Postgres cache)    → lozinka šifrirana at rest (AES-256-GCM, model.converter)
   └── soap (WifiPlatformSoapClient)              → fault → iznimka (404/502)
@@ -182,7 +182,7 @@ zahtjev. Tri sitne prilagodbe zbog neuredog mocka (reset veze na `java.net.http`
 
 - **REST↔SOAP wrapper** — dva endpointa, validacija poslovnih pravila (lozinka vs. tip šifriranja), mapiranje grešaka na **400 / 404 / 502**.
 - **Baza + cache** (dodatni zadatak): Postgres kao materijalizirani read-cache — `GET` se poslužuje iz baze (cache-aside + TTL), `PUT` je write-through prema platformi (izvor istine). Lozinka je **šifrirana at rest** (AES-GCM).
-- **Noćni scheduler** (dodatni zadatak): `@Scheduled` sinkronizacija konfigurabilnog seta CPE-ova (vrijeme i broj preko configa); jedan neuspjeh se logira, sync nastavlja.
+- **Startup + noćni scheduler** (dodatni zadatak): baza se sinkronizira odmah nakon starta aplikacije, a zatim svaki dan u 02:00 po `Europe/Zagreb` zoni (`APP_SYNC_CRON` + `APP_SYNC_ZONE`); jedan neuspjeh se logira, sync nastavlja.
 - **Logiranje i profili** (dodatni zadatak): correlation-id u logovima (MDC + AOP), `dev`/`prod` konfiguracija preko env varijabli (prod fail-fast bez tajni).
 - **Autentikacija & RBAC** (dodatni zadatak): nova verzionirana `/2.0` površina štićena **JWT**-om (ADMIN = GET+PUT, VIEWER = GET, bez tokena → 401), `GET /2.0/wifi-parameter` **paginirana lista** summary-ja (za frontend tablicu), `POST /auth/login`, BCrypt hashevi, Spring Boot 4 native versioning, **CORS** za frontend origin; **legacy endpointi ostaju otvoreni** (1:1 s ugovorom).
 - **Resilience & observability:** native `@Retryable` (Spring Boot 4, bez lib-a; policy preko `platform.retry.*`) retryja transient SOAP greške s exponential backoffom (404 se ne retryja); AOP aspekt mjeri trajanje SOAP poziva; Micrometer metrika `platform.soap.calls` na `/actuator/metrics`.
@@ -241,4 +241,4 @@ Zadane vrijednosti (A/B iznad) rade bez ikakve konfiguracije. U `prod` profilu
 | `WIFI_DB_SECRET` | 32-bajtni AES ključ za šifriranje WiFi lozinke u bazi |
 
 Ostale imaju default (override po okolini): `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`,
-`PLATFORM_SOAP_ENDPOINT`, `APP_SYNC_CRON`. Puna tablica: [`backend/README.md`](backend/README.md#configuration).
+`PLATFORM_SOAP_ENDPOINT`, `APP_SYNC_CRON`, `APP_SYNC_ZONE`. Puna tablica: [`backend/README.md`](backend/README.md#configuration).
